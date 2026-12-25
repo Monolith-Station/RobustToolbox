@@ -6,6 +6,7 @@ using System.Diagnostics.Contracts;
 using System.Linq;
 using System.Numerics;
 using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices; // Mono
 using Robust.Shared.Collections;
 using Robust.Shared.GameStates;
 using Robust.Shared.Map;
@@ -433,7 +434,7 @@ public abstract partial class SharedMapSystem
         Dictionary<Vector2i, ChunkDatum>? chunkData;
         var fromTick = args.FromTick;
 
-        if (component.LastTileModifiedTick < fromTick)
+        if (component.LastTileModifiedTick <= fromTick) // Mono
         {
             chunkData = null;
         }
@@ -443,13 +444,13 @@ public abstract partial class SharedMapSystem
 
             foreach (var (tick, indices) in component.ChunkDeletionHistory)
             {
-                if (tick < fromTick && fromTick != GameTick.Zero)
+                if (tick <= fromTick) // Mono
                     continue;
 
                 // Chunk may have been re-added sometime after it was deleted, but before deletion history was culled.
                 if (!component.Chunks.TryGetValue(indices, out var chunk))
                 {
-                    chunkData.Add(indices, ChunkDatum.Empty);
+                    chunkData[indices] = ChunkDatum.Empty; // Mono
                     continue;
                 }
 
@@ -457,33 +458,15 @@ public abstract partial class SharedMapSystem
                     Log.Error($"Encountered un-deleted chunk with an old last-modified tick on grid {ToPrettyString(uid)}");
             }
 
-            foreach (var (index, chunk) in GetMapChunks(uid, component))
+            // Mono Start
+            foreach (var (index, chunk) in component.Chunks)
             {
-                if (chunk.LastTileModifiedTick < fromTick)
+                if (chunk.LastTileModifiedTick <= fromTick)
                     continue;
 
-                var tileBuffer = new Tile[component.ChunkSize * (uint) component.ChunkSize];
-
-                // Flatten the tile array.
-                // NetSerializer doesn't do multi-dimensional arrays.
-                // This is probably really expensive.
-                for (var x = 0; x < component.ChunkSize; x++)
-                {
-                    for (var y = 0; y < component.ChunkSize; y++)
-                    {
-                        tileBuffer[x * component.ChunkSize + y] = chunk.GetTile((ushort)x, (ushort)y);
-                    }
-                }
-
-                // The client needs to clone the fixture set instead of storing a reference.
-                // TODO Game State
-                // Force the client to serialize & de-serialize implicitly generated component states.
-                var fixtures = chunk.Fixtures;
-                if (_netManager.IsClient)
-                    fixtures = new(fixtures);
-
-                chunkData.Add(index, ChunkDatum.CreateModified(tileBuffer, fixtures, chunk.CachedBounds));
+                chunkData.Add(index, GetChunkDatum(chunk));
             }
+            // Mono End
         }
 
         args.State = new MapGridComponentDeltaState(component.ChunkSize, chunkData, component.LastTileModifiedTick);
@@ -504,31 +487,35 @@ public abstract partial class SharedMapSystem
 #endif
     }
 
+    // Mono Start
+    private ChunkDatum GetChunkDatum(MapChunk chunk)
+    {
+        // Flatten the tile array.
+        // NetSerializer doesn't do multi-dimensional arrays.
+        // This is probably really expensive.
+        var tiles = chunk.Tiles;
+        var tileBuffer = MemoryMarshal.CreateReadOnlySpan(ref tiles[0, 0], tiles.Length).ToArray();
+
+        // The client needs to clone the fixture set instead of storing a reference.
+        // TODO Game State
+        // Force the client to serialize & de-serialize implicitly generated component states.
+        var fixtures = chunk.Fixtures;
+        if (_netManager.IsClient)
+            fixtures = new(fixtures);
+
+        return ChunkDatum.CreateModified(tileBuffer, fixtures, chunk.CachedBounds);
+    }
+    // Mono End
+
     private void GetFullState(EntityUid uid, MapGridComponent component, ref ComponentGetState args)
     {
-        var chunkData = new Dictionary<Vector2i, ChunkDatum>();
-
-        foreach (var (index, chunk) in GetMapChunks(uid, component))
+        // Mono Start
+        var chunkData = new Dictionary<Vector2i, ChunkDatum>(component.ChunkCount);
+        foreach (var (index, chunk) in component.Chunks)
         {
-            var tileBuffer = new Tile[component.ChunkSize * (uint)component.ChunkSize];
-
-            for (var x = 0; x < component.ChunkSize; x++)
-            {
-                for (var y = 0; y < component.ChunkSize; y++)
-                {
-                    tileBuffer[x * component.ChunkSize + y] = chunk.GetTile((ushort)x, (ushort)y);
-                }
-            }
-
-            // The client needs to clone the fixture set instead of storing a reference.
-            // TODO Game State
-            // Force the client to serialize & de-serialize implicitly generated component states.
-            var fixtures = chunk.Fixtures;
-            if (_netManager.IsClient)
-                fixtures = new(fixtures);
-
-            chunkData.Add(index, ChunkDatum.CreateModified(tileBuffer, fixtures, chunk.CachedBounds));
+            chunkData.Add(index, GetChunkDatum(chunk));
         }
+        // Mono End
 
         args.State = new MapGridComponentState(component.ChunkSize, chunkData, component.LastTileModifiedTick);
 

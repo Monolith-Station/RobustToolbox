@@ -333,6 +333,7 @@ public abstract partial class SharedPhysicsSystem
         _awakeBodyList.AddRange(AwakeBodies);
 
         var islandIndex = 0;
+        var recycleLoneLists = _netMan.IsServer; // Mono
         var loneIsland = new IslandData(
             islandIndex++,
             true,
@@ -556,6 +557,15 @@ public abstract partial class SharedPhysicsSystem
 
                 body.IslandIndex[idx] = i;
             }
+
+            // Mono Start
+            if (recycleLoneLists && idx == loneIsland.Index)
+            {
+                _islandBodyPool.Return(bodies);
+                _islandContactPool.Return(contacts);
+                _islandJointPool.Return(joints);
+            }
+            // Mono End
         }
 
         // If we didn't use lone island just return it.
@@ -1034,6 +1044,8 @@ public abstract partial class SharedPhysicsSystem
         }
 
         var offset = island.Offset;
+        // Mono - Server adaptation of space-wizards/RobustToolbox 32889726c (psykana)
+        var dirtyVelocityFields = _netMan.IsServer;
 
         for (var i = 0; i < island.Bodies.Count; i++)
         {
@@ -1054,14 +1066,14 @@ public abstract partial class SharedPhysicsSystem
 
             if (!float.IsNaN(linVelocity.X) && !float.IsNaN(linVelocity.Y))
             {
-                physicsDirtied |= SetLinearVelocity(uid, linVelocity, false, body: body);
+                physicsDirtied |= SetLinearVelocity(uid, linVelocity, dirtyVelocityFields, body: body); // Mono
             }
 
             var angVelocity = angularVelocities[offset + i];
 
             if (!float.IsNaN(angVelocity))
             {
-                physicsDirtied |= SetAngularVelocity(uid, angVelocity, false, body: body);
+                physicsDirtied |= SetAngularVelocity(uid, angVelocity, dirtyVelocityFields, body: body); // Mono
             }
 
             // Temporary NaN guards until PVS is fixed.
@@ -1074,7 +1086,7 @@ public abstract partial class SharedPhysicsSystem
                     xform);
             }
 
-            if (physicsDirtied)
+            if (physicsDirtied && !dirtyVelocityFields) // Mono
             {
                 Dirty(uid, body);
             }

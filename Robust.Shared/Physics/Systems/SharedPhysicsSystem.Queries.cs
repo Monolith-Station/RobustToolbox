@@ -23,8 +23,9 @@ namespace Robust.Shared.Physics.Systems
     {
 #if DEBUG
         [Dependency] private SharedDebugRayDrawingSystem _sharedDebugRaySystem = default!;
-        [Dependency] private INetManager _netMan = default!;
 #endif
+        // Mono
+        [Dependency] private INetManager _netMan = default!;
 
         /// <summary>
         /// Checks to see if the specified collision rectangle collides with any of the physBodies under management.

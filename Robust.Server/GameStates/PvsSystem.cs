@@ -46,6 +46,11 @@ internal sealed partial class PvsSystem : EntitySystem
     // Main issue is that I CBF figuring out the logic for handling it changing mid-game.
     public const int DirtyBufferSize = 20;
 
+    // Mono Start - Adapted from space-wizards/RobustToolbox ac435b7b5 (metalgearsloth)
+    private const int MaxSentHistorySize = 1024;
+    internal int SentHistorySize => Math.Clamp(ForceAckThreshold, DirtyBufferSize, MaxSentHistorySize - 1) + 1;
+    // Mono End
+
     private static readonly TimeSpan FullStateRequestCooldown = TimeSpan.FromSeconds(1);
     // Note: If a client has ping higher than TickBuffer / TickRate, then the server will treat every entity as if it
     // had entered PVS for the first time. Note that due to the PVS budget, this buffer is easily overwhelmed.
@@ -277,6 +282,7 @@ internal sealed partial class PvsSystem : EntitySystem
     {
         WaitSendTask();
         WaitLeaveTask();
+        WaitDeletionTask(); // Mono
         session.LastReceivedAck = _gameTiming.CurTick;
         session.RequestedFull = true;
         ClearSendHistory(session);
@@ -296,7 +302,20 @@ internal sealed partial class PvsSystem : EntitySystem
 
     private void OnForceAckChanged(int value)
     {
+        // Mono Start
+        var oldSize = SentHistorySize;
         ForceAckThreshold = value;
+        if (SentHistorySize >= oldSize)
+            return;
+
+        WaitSendTask();
+        WaitLeaveTask();
+        foreach (var session in PlayerData.Values)
+        {
+            if (session.PreviouslySent.Capacity > SentHistorySize)
+                ResizeSendHistory(session, SentHistorySize);
+        }
+        // Mono End
     }
 
     private void SetPvs(bool value)
@@ -348,6 +367,14 @@ internal sealed partial class PvsSystem : EntitySystem
             return;
 
         var fromTick = session.FromTick;
+        // Mono Start
+        if (oldEntry.Value.Key > fromTick && session.PreviouslySent.Capacity < SentHistorySize)
+        {
+            ResizeSendHistory(session, Math.Min(session.PreviouslySent.Capacity * 2, SentHistorySize), oldEntry);
+            return;
+        }
+        // Mono End
+
         if (oldEntry.Value.Key <= fromTick || session.Overflow != null)
         {
             _entDataListPool.Return(oldEntry.Value.Value);
@@ -457,6 +484,7 @@ internal sealed partial class PvsSystem : EntitySystem
     {
         WaitSendTask();
         WaitLeaveTask();
+        WaitDeletionTask(); // Mono
 
         foreach (var session in _disconnected)
         {
@@ -466,6 +494,7 @@ internal sealed partial class PvsSystem : EntitySystem
                 FreeSessionDataMemory(pvsSession);
             }
         }
+        _disconnected.Clear(); // Mono
     }
 
     private WaitHandle? _sendTask;

@@ -148,6 +148,22 @@ internal sealed partial class PvsSystem
             _disconnected.Add(e.Session);
     }
 
+    // Mono Start - Adapted from space-wizards/RobustToolbox ac435b7b5 (metalgearsloth)
+    private void ResizeSendHistory(PvsSession session, int capacity, (GameTick Key, List<PvsIndex> Value)? oldest = null)
+    {
+        var old = session.PreviouslySent;
+        session.PreviouslySent = new(capacity);
+        if (oldest is { } entry)
+            session.PreviouslySent.Add(entry.Key, entry.Value);
+
+        foreach (var (tick, sent) in old.OrderBy(x => x.Key))
+        {
+            if (session.PreviouslySent.Add(tick, sent, out var removed))
+                _entDataListPool.Return(removed.Value.Value);
+        }
+    }
+    // Mono End
+
     private void ClearSendHistory(PvsSession session)
     {
         session.StateStream?.Dispose();

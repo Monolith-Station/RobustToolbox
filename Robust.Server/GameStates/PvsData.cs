@@ -31,13 +31,12 @@ internal sealed class PvsSession(ICommonSession session, ResizableMemoryRegion<P
     public INetChannel Channel => Session.Channel;
 
     /// <summary>
-    /// All entities that this session saw during the last <see cref="PvsSystem.DirtyBufferSize"/> ticks.
+    /// Mono - Visible entities by sent tick. Grows up to <see cref="PvsSystem.SentHistorySize"/> on late ACKs.
     /// </summary>
-    public readonly OverflowDictionary<GameTick, List<PvsIndex>> PreviouslySent = new(PvsSystem.DirtyBufferSize);
+    public OverflowDictionary<GameTick, List<PvsIndex>> PreviouslySent = new(PvsSystem.DirtyBufferSize);
 
     /// <summary>
-    /// <see cref="PreviouslySent"/> overflow in case a player's last ack is more than
-    /// <see cref="PvsSystem.DirtyBufferSize"/> ticks behind the current tick.
+    /// Mono - <see cref="PreviouslySent"/> overflow when a player's last ack falls outside the retained history.
     /// </summary>
     public (GameTick Tick, List<PvsIndex> SentEnts)? Overflow;
 

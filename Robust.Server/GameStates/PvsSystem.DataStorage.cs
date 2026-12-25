@@ -36,6 +36,7 @@ internal sealed partial class PvsSystem
     /// Tick at which the <see cref="_pendingReturns"/> were last processed.
     /// </summary>
     private GameTick _lastReturn = GameTick.Zero;
+    private GameTick _retiredThrough = GameTick.Zero; // Mono
 
     /// <summary>
     /// Memory region to store <see cref="PvsMetadata"/> instances and the free list.
@@ -325,6 +326,10 @@ internal sealed partial class PvsSystem
 
         WaitDeletionTask();
 
+        // Mono Start
+        if (_pendingReturns.Count != 0)
+            _retiredThrough = _lastReturn;
+        // Mono End
         _lastReturn = curTick;
 
         foreach (var index in CollectionsMarshal.AsSpan(_deletionJob.ToClear))

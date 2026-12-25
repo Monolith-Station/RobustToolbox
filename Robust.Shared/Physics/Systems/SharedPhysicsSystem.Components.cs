@@ -513,12 +513,29 @@ public partial class SharedPhysicsSystem
         {
             var ev = new PhysicsSleepEvent(uid, body);
             RaiseLocalEvent(uid, ref ev, true);
+            // Mono Start
+            var linear = body.LinearVelocity;
+            var angular = body.AngularVelocity;
+            var force = body.Force;
+            var torque = body.Torque;
             ResetDynamics(ent, body, dirty: false);
+            if (_netMan.IsServer)
+            {
+                if (linear != Vector2.Zero)
+                    DirtyField(uid, body, nameof(PhysicsComponent.LinearVelocity));
+                if (angular != 0f)
+                    DirtyField(uid, body, nameof(PhysicsComponent.AngularVelocity));
+                if (force != Vector2.Zero)
+                    DirtyField(uid, body, nameof(PhysicsComponent.Force));
+                if (torque != 0f)
+                    DirtyField(uid, body, nameof(PhysicsComponent.Torque));
+            }
+            // Mono End
         }
 
         // Update wake system last, if sleeping but still colliding.
         if (!value && body.CanCollide)
-            _wakeSystem.UpdateCanCollide(ent, checkTerminating: false, dirty: false);
+            _wakeSystem.UpdateCanCollide(ent, checkTerminating: false, dirty: _netMan.IsServer); // Mono
 
         if (updateSleepTime)
             SetSleepTime(body, 0);

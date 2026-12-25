@@ -333,6 +333,7 @@ public abstract partial class SharedPhysicsSystem
         _awakeBodyList.AddRange(AwakeBodies);
 
         var islandIndex = 0;
+        var recycleLoneLists = _netMan.IsServer; // Mono
         var loneIsland = new IslandData(
             islandIndex++,
             true,
@@ -556,6 +557,15 @@ public abstract partial class SharedPhysicsSystem
 
                 body.IslandIndex[idx] = i;
             }
+
+            // Mono Start
+            if (recycleLoneLists && idx == loneIsland.Index)
+            {
+                _islandBodyPool.Return(bodies);
+                _islandContactPool.Return(contacts);
+                _islandJointPool.Return(joints);
+            }
+            // Mono End
         }
 
         // If we didn't use lone island just return it.

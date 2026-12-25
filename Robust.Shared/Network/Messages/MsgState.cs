@@ -16,7 +16,7 @@ namespace Robust.Shared.Network.Messages
         // If a state is larger than this, we will compress it
         // TODO PVS make this a cvar
         // TODO PVS figure out optimal value
-        public const int CompressionThreshold = 256;
+        public const int CompressionThreshold = 160; // Mono
         private const int CompressedSizeEstimateDivisor = 4;
 
         public override MsgGroups MsgGroup => MsgGroups.Entity;
@@ -36,7 +36,7 @@ namespace Robust.Shared.Network.Messages
             // We have no idea what the compressed size will be but we'll try and guess slightly over
             // mostly want to avoid a small initial size and then immediately copying.
             var payloadLength = uncompressedLength > CompressionThreshold
-                ? Math.Max(CompressionThreshold, uncompressedLength / CompressedSizeEstimateDivisor)
+                ? Math.Max(Math.Min(256, uncompressedLength), uncompressedLength / CompressedSizeEstimateDivisor) // Mono
                 : uncompressedLength;
             var compressedLength = uncompressedLength > CompressionThreshold ? payloadLength : 0;
 
@@ -112,12 +112,26 @@ namespace Robust.Shared.Network.Messages
                 // var sw = Stopwatch.StartNew();
                 StateStream.Position = 0;
                 var buf = ArrayPool<byte>.Shared.Rent(ZStd.CompressBound((int)StateStream.Length));
-                var length = CompressionContext.Compress2(buf, StateStream.AsSpan());
-
-                buffer.WriteVariableInt32(length);
-                buffer.Write(buf.AsSpan(0, length));
-
-                ArrayPool<byte>.Shared.Return(buf);
+                // Mono Start
+                try
+                {
+                    var length = CompressionContext.Compress2(buf, StateStream.AsSpan());
+                    if (length + VariableInt32Size(length) < StateStream.Length + 1)
+                    {
+                        buffer.WriteVariableInt32(length);
+                        buffer.Write(buf.AsSpan(0, length));
+                    }
+                    else
+                    {
+                        buffer.WriteVariableInt32(0);
+                        buffer.Write(StateStream.AsSpan());
+                    }
+                }
+                finally
+                {
+                    ArrayPool<byte>.Shared.Return(buf);
+                }
+                // Mono End
             }
             // The state is sent as is.
             else

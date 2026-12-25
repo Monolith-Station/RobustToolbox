@@ -3,6 +3,10 @@ using System.Threading;
 using System.Threading.Channels;
 using System.Threading.Tasks;
 using Lidgren.Network;
+// Mono Start
+using System.Collections.Concurrent;
+using Prometheus;
+// Mono End
 
 namespace Robust.Shared.Network;
 
@@ -112,10 +116,35 @@ public sealed partial class NetManager
         }
     }
 
+    // Mono Start
+    private volatile bool _measureSends;
+
+    private void OnSendMetricsChanged(bool enabled) => _measureSends = enabled;
+
+    private static class SendMetrics
+    {
+        private static Histogram _bytes = Metrics.CreateHistogram("robust_net_server_message_bytes",
+            "Server message bytes accepted by Lidgren, including encryption, before fragmentation and resends.",
+            new HistogramConfiguration
+            {
+                LabelNames = new[] { "message" },
+                Buckets = Histogram.ExponentialBuckets(16, 2, 13),
+            });
+
+        private static ConcurrentDictionary<string, Histogram.Child> _messages = new();
+
+        public static void Observe(NetMessage message, int length)
+        {
+            _messages.GetOrAdd(message.GetType().Name, static name => _bytes.WithLabels(name)).Observe(length);
+        }
+    }
+    // Mono End
+
     private static void CoreEncryptSendMessage(NetChannel channel, EncryptChannelItem item)
     {
         channel.Encryption?.Encrypt(item.Message);
 
+        var length = item.Owner._measureSends ? item.Message.LengthBytes : -1; // Mono
         var result = channel.Connection.Peer.SendMessage(item.Message, channel.Connection, item.Method, item.SequenceChannel);
         if (result is not (NetSendResult.Sent or NetSendResult.Queued))
         {
@@ -123,6 +152,12 @@ public sealed partial class NetManager
             item.Owner._logger.Warning(
                 $"Failed to send message {item.RobustMessage} to {channel} via Lidgren: {result}");
         }
+        // Mono Start
+        else if (length >= 0)
+        {
+            SendMetrics.Observe(item.RobustMessage, length);
+        }
+        // Mono End
     }
 
     private struct EncryptChannelItem

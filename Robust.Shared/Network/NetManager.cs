@@ -288,6 +288,7 @@ namespace Robust.Shared.Network
             if (isServer)
             {
                 _config.OnValueChanged(CVars.AuthMode, OnAuthModeChanged, invokeImmediately: true);
+                _config.OnValueChanged(CVars.MetricsEnabled, OnSendMetricsChanged, invokeImmediately: true); // Mono
             }
 
             _config.OnValueChanged(CVars.NetFakeLoss, _fakeLossChanged);
@@ -590,6 +591,7 @@ namespace Robust.Shared.Network
             if (IsServer)
             {
                 _config.UnsubValueChanged(CVars.AuthMode, OnAuthModeChanged);
+                _config.UnsubValueChanged(CVars.MetricsEnabled, OnSendMetricsChanged); // Mono
             }
 
             _config.UnsubValueChanged(CVars.NetFakeLoss, _fakeLossChanged);

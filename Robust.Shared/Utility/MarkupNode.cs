@@ -11,15 +11,11 @@ public sealed class MarkupNode : IComparable<MarkupNode>, IEquatable<MarkupNode>
 {
     public readonly string? Name;
     public readonly MarkupParameter Value;
-    public readonly bool Closing;
-
-    // Most nodes have no attributes so this remains null until something needs the dictionary.
-    private Dictionary<string, MarkupParameter>? _attributes;
-
     /// <summary>
-    /// The attributes of this tag. Use <see cref="TryGetAttribute"/> if you want to read and avoid allocating.
+    /// Mono - The 299.3.1 launcher exposes the attributes of this tag as a field.
     /// </summary>
-    public Dictionary<string, MarkupParameter> Attributes => _attributes ??= new();
+    public Dictionary<string, MarkupParameter> Attributes;
+    public readonly bool Closing;
 
     public bool IsPlainText => Name == null;
 
@@ -29,6 +25,7 @@ public sealed class MarkupNode : IComparable<MarkupNode>, IEquatable<MarkupNode>
     /// <param name="text">The plaintext the tag will consist of</param>
     public MarkupNode(string text)
     {
+        Attributes = new Dictionary<string, MarkupParameter>(); // Mono
         Value = new MarkupParameter(text);
     }
 
@@ -36,7 +33,7 @@ public sealed class MarkupNode : IComparable<MarkupNode>, IEquatable<MarkupNode>
     {
         Name = name;
         Value = value ?? new MarkupParameter();
-        _attributes = attributes;
+        Attributes = attributes ?? new Dictionary<string, MarkupParameter>(); // Mono
         Closing = closing;
     }
 
@@ -45,11 +42,7 @@ public sealed class MarkupNode : IComparable<MarkupNode>, IEquatable<MarkupNode>
     /// </summary>
     public bool TryGetAttribute(string name, out MarkupParameter value)
     {
-        if (_attributes != null)
-            return _attributes.TryGetValue(name, out value);
-
-        value = default;
-        return false;
+        return Attributes.TryGetValue(name, out value); // Mono
     }
 
     public override string ToString()
@@ -58,13 +51,12 @@ public sealed class MarkupNode : IComparable<MarkupNode>, IEquatable<MarkupNode>
             return FormattedMessage.EscapeText(Value.StringValue ?? "");
 
         var attributesString = "";
-        if (_attributes != null)
+        // Mono Start
+        foreach (var (k, v) in Attributes)
         {
-            foreach (var (k, v) in _attributes)
-            {
-                attributesString += $" {k}{v}";
-            }
+            attributesString += $" {k}{v}";
         }
+        // Mono End
 
         return $"[{(Closing ? "/" : "")}{Name}{Value.ToString().ReplaceLineEndings("\\n")}{attributesString}]";
     }
@@ -88,14 +80,13 @@ public sealed class MarkupNode : IComparable<MarkupNode>, IEquatable<MarkupNode>
         if (Closing != node.Closing)
             return false;
 
-        if ((_attributes?.Count ?? 0) != (node._attributes?.Count ?? 0))
+        // Mono Start
+        if (Attributes.Count != node.Attributes.Count)
             return false;
 
-        if (_attributes == null)
-            return true;
-
-        foreach (var (key, value) in _attributes)
+        foreach (var (key, value) in Attributes)
         {
+            // Mono End
             if (!node.TryGetAttribute(key, out var nodeValue))
                 return false;
 

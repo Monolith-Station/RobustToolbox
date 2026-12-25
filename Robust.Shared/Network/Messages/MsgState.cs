@@ -16,7 +16,7 @@ namespace Robust.Shared.Network.Messages
         // If a state is larger than this, we will compress it
         // TODO PVS make this a cvar
         // TODO PVS figure out optimal value
-        public const int CompressionThreshold = 160; // Mono
+        public const int CompressionThreshold = 128; // Mono
         private const int CompressedSizeEstimateDivisor = 4;
 
         public override MsgGroups MsgGroup => MsgGroups.Entity;

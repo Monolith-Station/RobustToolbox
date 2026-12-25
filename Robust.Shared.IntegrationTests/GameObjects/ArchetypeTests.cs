@@ -17,6 +17,10 @@ internal sealed partial class ArchetypeTests
                 f.RegisterClass<ArchAComponent>();
                 f.RegisterClass<ArchBComponent>();
                 f.RegisterClass<ArchCComponent>();
+                // Mono Start
+                f.RegisterClass<ArchDComponent>();
+                f.RegisterClass<ArchEComponent>();
+                // Mono End
             })
             .RegisterEntitySystems(f => f.LoadExtraSystemType<ArchetypeTestSystem>())
             .InitializeInstance();
@@ -60,6 +64,57 @@ internal sealed partial class ArchetypeTests
         entMan.DeleteEntity(a);
         Assert.That(entMan.GetArchetypeIndex(a), Is.EqualTo(EntityManager.NoArchetype));
     }
+
+    // Mono Start
+    [Test]
+    public void MixedDispatchPreservesTiesAcrossLookupPaths()
+    {
+        var (entMan, _) = Setup();
+        var uid = entMan.Spawn();
+        var bus = entMan.EventBusInternal;
+        var broadcast = new BroadcastOnlyEvent();
+        bus.RaiseLocalEvent(uid, ref broadcast);
+        Assert.That(broadcast.Count, Is.Zero);
+        bus.RaiseLocalEvent(uid, ref broadcast, true);
+        Assert.That(broadcast.Count, Is.EqualTo(1));
+
+        entMan.AddComponent<ArchBComponent>(uid);
+        entMan.AddComponent<ArchAComponent>(uid);
+        var expected = CompIdx.Index<ArchAComponent>().Value < CompIdx.Index<ArchBComponent>().Value ? 12 : 21;
+        var ev = new MixedEvent();
+        bus.RaiseLocalEvent(uid, ref ev, true);
+        Assert.That(ev.Order, Is.EqualTo(expected * 10 + 9));
+        entMan.AddComponent<ArchCComponent>(uid);
+        ev = new MixedEvent();
+        bus.RaiseLocalEvent(uid, ref ev, true);
+        Assert.That(ev.Order, Is.EqualTo(expected * 10 + 9));
+    }
+
+    [Test]
+    public void SharedSingleHandlerUsesCurrentComponent()
+    {
+        var (entMan, sys) = Setup();
+        var a = entMan.Spawn();
+        var b = entMan.Spawn();
+        var first = entMan.AddComponent<ArchBComponent>(a);
+        var second = entMan.AddComponent<ArchBComponent>(b);
+        entMan.AddComponent<ArchCComponent>(b);
+        var bus = entMan.EventBusInternal;
+        var eventType = typeof(ArchOrderedTestEvent);
+        var handlers = bus.GetEventTable(entMan.GetArchetypeIndex(a))[eventType];
+        Assert.That(handlers, Has.Length.EqualTo(1));
+        Assert.That(bus.GetEventTable(entMan.GetArchetypeIndex(b))[eventType], Is.SameAs(handlers));
+
+        var ev = new ArchOrderedTestEvent();
+        bus.RaiseLocalEvent(a, ref ev);
+        Assert.That(sys.LastB, Is.SameAs(first));
+        bus.RaiseLocalEvent(b, ref ev);
+        Assert.That(sys.LastB, Is.SameAs(second));
+        entMan.RemoveComponent<ArchBComponent>(a);
+        bus.RaiseLocalEvent(a, ref ev);
+        Assert.That(ev.Count, Is.EqualTo(2));
+    }
+    // Mono End
 
     [Test]
     public void RemoveComponentMidEvent()
@@ -168,6 +223,15 @@ internal sealed partial class ArchetypeTests
 
             SubscribeLocalEvent<ArchAComponent, ArchOrderedTestEvent>(OnOrderedA, before: [typeof(SharedMapSystem)]);
             SubscribeLocalEvent<ArchBComponent, ArchOrderedTestEvent>(OnOrderedB, before: [typeof(SharedMapSystem)]);
+            // Mono Start
+            SubscribeLocalEvent<BroadcastOnlyEvent>((ref BroadcastOnlyEvent ev) => ev.Count++);
+            SubscribeLocalEvent<MixedEvent>((ref MixedEvent ev) => ev.Order = ev.Order * 10 + 9);
+            SubscribeLocalEvent<ArchBComponent, MixedEvent>((Entity<ArchBComponent> _, ref MixedEvent ev) => ev.Order = ev.Order * 10 + 2);
+            SubscribeLocalEvent<ArchAComponent, MixedEvent>((Entity<ArchAComponent> _, ref MixedEvent ev) => ev.Order = ev.Order * 10 + 1);
+            SubscribeLocalEvent<ArchCComponent, MixedEvent>((Entity<ArchCComponent> _, ref MixedEvent ev) => { });
+            SubscribeLocalEvent<ArchDComponent, MixedEvent>((Entity<ArchDComponent> _, ref MixedEvent ev) => Assert.Fail());
+            SubscribeLocalEvent<ArchEComponent, MixedEvent>((Entity<ArchEComponent> _, ref MixedEvent ev) => Assert.Fail());
+            // Mono End
         }
 
         private void OnA(EntityUid uid, ArchAComponent comp, ref ArchTestEvent args)
@@ -198,6 +262,7 @@ internal sealed partial class ArchetypeTests
 
         private void OnOrderedB(EntityUid uid, ArchBComponent comp, ref ArchOrderedTestEvent args)
         {
+            LastB = comp; // Mono
             args.Count++;
             Act(uid, removeOther: typeof(ArchAComponent));
         }
@@ -236,4 +301,21 @@ internal sealed partial class ArchetypeTests
     internal sealed partial class ArchBComponent : Component;
 
     internal sealed partial class ArchCComponent : Component;
+
+    // Mono Start
+    internal sealed partial class ArchDComponent : Component;
+    internal sealed partial class ArchEComponent : Component;
+
+    [ByRefEvent]
+    private struct BroadcastOnlyEvent
+    {
+        public int Count;
+    }
+
+    [ByRefEvent]
+    private struct MixedEvent
+    {
+        public int Order;
+    }
+    // Mono End
 }

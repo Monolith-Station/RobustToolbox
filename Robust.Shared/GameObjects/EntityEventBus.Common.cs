@@ -109,6 +109,7 @@ internal sealed partial class EntityEventBus : IEventBus
         /// Directed handlers for this event indexed by the archetype's dispatch index (see EntityManager.GetDispatchIndex) and sorted by order, lazily loaded.
         /// </summary>
         public ArchetypeEventEntry[]?[] Archetypes = [];
+        public ValueList<ArchetypeEventEntry> Directed; // Mono
     }
 
     // This is not a real type. Whenever you see a "ref Unit" it means it's a ref to *some* kind of other type.

@@ -264,6 +264,15 @@ namespace Robust.Shared.GameObjects
                 subs.Archetypes = [];
             }
 
+            // Mono Start
+            if (subs.Directed.Count == 0)
+            {
+                if (broadcast)
+                    ProcessSingleEventCore(EventSource.Local, ref unitRef, subs);
+                return;
+            }
+            // Mono End
+
             if (broadcast && subs.BroadcastRegistrations.Count > 0)
                 EntDispatchMerged(uid, subs, subs.BroadcastRegistrations.Span, ref unitRef);
             else
@@ -401,6 +410,7 @@ namespace Robust.Shared.GameObjects
             foreach (var (type, data) in _eventData)
             {
                 data.Archetypes = [];
+                data.Directed = default; // Mono
 
                 var id = EventIdx.Of(type);
                 if (byId.Length <= id)
@@ -413,6 +423,19 @@ namespace Robust.Shared.GameObjects
             _eventSubs = TrimNull(_eventSubsUnfrozen)
                 .Select(dict => dict?.ToFrozenDictionary()!)
                 .ToArray();
+
+            // Mono Start
+            for (var i = 0; i < _eventSubs.Length; i++)
+            {
+                if (_eventSubs[i] is not { } subscriptions)
+                    continue;
+
+                var component = new CompIdx(i);
+                var denseIndex = _entMan.GetDenseIndex(component);
+                foreach (var (type, reg) in subscriptions)
+                    _eventData[type].Directed.Add(new ArchetypeEventEntry(component, denseIndex, reg));
+            }
+            // Mono End
 
             _compEventSubs = TrimNull(_compEventSubsUnfrozen)
                 .Select(dict => dict?.ToFrozenDictionary()!)
@@ -512,6 +535,11 @@ namespace Robust.Shared.GameObjects
             var table = new Dictionary<Type, ArchetypeEventEntry[]>();
             foreach (var data in _eventData.Values)
             {
+                // Mono Start
+                if (data.Directed.Count == 0)
+                    continue;
+                // Mono End
+
                 var entries = GetArchetypeEntries(data, archetype);
                 if (entries.Length > 0)
                     table[data.Type] = entries;
@@ -532,21 +560,59 @@ namespace Robust.Shared.GameObjects
         [MethodImpl(MethodImplOptions.NoInlining)]
         private ArchetypeEventEntry[] BuildArchetypeEntries(EventData data, int archetype, int index)
         {
-            var list = new List<ArchetypeEventEntry>();
-            foreach (var comp in _entMan.GetArchetype(archetype).Components)
+            // Mono Start
+            var arch = _entMan.GetArchetype(archetype);
+            var first = default(ArchetypeEventEntry);
+            var matches = new ValueList<ArchetypeEventEntry>();
+            if (data.Directed.Count <= arch.Components.Length)
             {
-                if (comp.Value < _eventSubs.Length &&
-                    _eventSubs[comp.Value] is { } compSubs &&
-                    compSubs.TryGetValue(data.Type, out var reg))
+                foreach (var entry in data.Directed.Span)
                 {
-                    list.Add(new ArchetypeEventEntry(comp, _entMan.GetDenseIndex(comp), reg));
+                    if (arch.Has(entry.Component))
+                        Add(entry);
+                }
+            }
+            else
+            {
+                foreach (var comp in arch.Components)
+                {
+                    if (comp.Value < _eventSubs.Length &&
+                        _eventSubs[comp.Value] is { } compSubs &&
+                        compSubs.TryGetValue(data.Type, out var reg))
+                        Add(new ArchetypeEventEntry(comp, _entMan.GetDenseIndex(comp), reg));
                 }
             }
 
             // Sorted by subscription order (stable, so equal orders keep component order).
-            var entries = list.Count == 0
-                ? Array.Empty<ArchetypeEventEntry>()
-                : list.OrderBy(e => e.Registration.Order).ToArray();
+            ArchetypeEventEntry[] entries;
+            if (matches.Count == 0)
+                entries = first.Registration == null ? [] : first.Registration.Single ??= [first];
+            else
+            {
+                entries = matches.ToArray();
+                if (data.IsOrdered)
+                {
+                    Array.Sort(entries, static (a, b) =>
+                    {
+                        var order = a.Registration.Order.CompareTo(b.Registration.Order);
+                        return order != 0 ? order : a.Component.Value.CompareTo(b.Component.Value);
+                    });
+                }
+            }
+
+            void Add(ArchetypeEventEntry entry)
+            {
+                if (first.Registration == null)
+                {
+                    first = entry;
+                    return;
+                }
+
+                if (matches.Count == 0)
+                    matches.Add(first);
+                matches.Add(entry);
+            }
+            // Mono End
 
             var archetypes = data.Archetypes;
             if (archetypes.Length <= index)
@@ -609,6 +675,7 @@ namespace Robust.Shared.GameObjects
         {
             _subscriptionLock = false;
             _eventDataUnfrozen.Clear();
+            _eventSubsInv.Clear(); // Mono
             _eventDataById = [];
             _inverseEventSubscriptions.Clear();
             _compEventSubs = default!;
@@ -645,6 +712,7 @@ namespace Robust.Shared.GameObjects
             : OrderedRegistration(ordering)
         {
             public readonly DirectedEventHandler Handler = handler;
+            public ArchetypeEventEntry[]? Single; // Mono
 
             public void SetOrder(int order)
             {

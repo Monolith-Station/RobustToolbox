@@ -35,6 +35,8 @@ public sealed partial class MapGridComponent : Component
 {
     public const ushort DefaultChunkSize = 16;
 
+    internal bool FilterGridContacts; // Mono
+
     // This field is used for deserialization internally in the map loader.
     // If you want to remove this, you would have to restructure the map save file.
     [DataField("index")]

@@ -23,6 +23,7 @@ public abstract partial class SharedPhysicsSystem
             return;
 
         fixture.Density = value;
+        fixture.GridParts?.Invalidate(); // Mono
 
         if (update)
             _fixtures.FixtureUpdate(uid, manager: manager);
@@ -39,6 +40,7 @@ public abstract partial class SharedPhysicsSystem
             return;
 
         fixture.Friction = value;
+        fixture.GridParts?.Invalidate(); // Mono
 
         if (update)
             _fixtures.FixtureUpdate(uid, manager: manager);
@@ -53,6 +55,7 @@ public abstract partial class SharedPhysicsSystem
             return;
 
         fixture.Hard = value;
+        fixture.GridParts?.Invalidate(); // Mono
         _fixtures.FixtureUpdate(uid, manager: manager);
         WakeBody(uid);
     }
@@ -68,6 +71,7 @@ public abstract partial class SharedPhysicsSystem
             return;
 
         fixture.Restitution = value;
+        fixture.GridParts?.Invalidate(); // Mono
 
         if (update)
             _fixtures.FixtureUpdate(uid, manager: manager);

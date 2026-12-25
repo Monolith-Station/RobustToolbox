@@ -69,6 +69,20 @@ namespace Robust.Shared.Physics.Dynamics
         [NonSerialized]
         public Dictionary<Fixture, Contact> Contacts = new();
 
+        // Mono Start
+        [NonSerialized]
+        internal GridContactParts? GridParts;
+
+        internal sealed class GridContactParts(Action invalidate, List<Fixture> retired)
+        {
+            internal Action Invalidate = invalidate;
+            internal List<Fixture> Retired = retired;
+            internal float Enlargement;
+            internal Dictionary<Box2i, Fixture> Shapes = new();
+            internal Fixture[] Parts = [];
+        }
+        // Mono End
+
         /// <summary>
         /// Contact friction between 2 bodies. Not tile-friction for top-down.
         /// </summary>

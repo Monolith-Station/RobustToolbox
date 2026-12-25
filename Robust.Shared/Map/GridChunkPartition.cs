@@ -48,6 +48,19 @@ namespace Robust.Shared.Map
                     rectangles.Add(new Box2i(origin, y, chunk.ChunkSize, y + 1));
             }
 
+            // Mono Start
+            MergeRows(rectangles);
+            bounds = new Box2i();
+
+            foreach (var rectangle in rectangles)
+            {
+                bounds = bounds.IsEmpty() ? rectangle : bounds.Union(rectangle);
+            }
+        }
+
+        internal static void MergeRows(List<Box2i> rectangles)
+        {
+            // Mono End
             // Patch them together as available
             for (var i = rectangles.Count - 1; i >= 0; i--)
             {
@@ -68,13 +81,6 @@ namespace Robust.Shared.Map
                         continue;
                     }
                 }
-            }
-
-            bounds = new Box2i();
-
-            foreach (var rectangle in rectangles)
-            {
-                bounds = bounds.IsEmpty() ? rectangle : bounds.Union(rectangle);
             }
         }
     }

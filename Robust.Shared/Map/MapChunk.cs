@@ -45,6 +45,8 @@ namespace Robust.Shared.Map
         [ViewVariables]
         internal HashSet<string> Fixtures = new();
 
+        internal (string Id, Fixture Fixture)[]? GridContacts; // Mono
+
         /// <summary>
         /// The last game simulation tick that a tile on this chunk was modified.
         /// </summary>

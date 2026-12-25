@@ -327,6 +327,17 @@ public abstract partial class SharedPhysicsSystem
                  (fixtureB.CollisionMask & fixtureA.CollisionLayer) == 0x0);
     }
 
+    // Mono Start
+    internal void DestroyGridContacts(Fixture fixture)
+    {
+        foreach (var contact in fixture.Contacts.Values)
+        {
+            if ((contact.Flags & ContactFlags.Grid) != 0)
+                DestroyContact(contact);
+        }
+    }
+    // Mono End
+
     public void DestroyContact(Contact contact)
     {
         DestroyContact(contact, null, out _);
@@ -831,16 +842,28 @@ public abstract partial class SharedPhysicsSystem
             if (ignoredFixtureId == id)
                 continue;
 
-            foreach (var contact in fixture.Contacts.Values)
+            // Mono Start
+            count += CountTouching(fixture);
+            if (fixture.GridParts is { } view)
             {
-                if (!contact.IsTouching)
-                    continue;
-
-                count++;
+                foreach (var part in view.Parts)
+                    count += CountTouching(part);
             }
         }
 
         return count;
+
+        static int CountTouching(Fixture fixture)
+        {
+            var count = 0;
+            foreach (var contact in fixture.Contacts.Values)
+            {
+                if (contact.IsTouching)
+                    count++;
+            }
+            return count;
+            // Mono End
+        }
     }
 
     /// <summary>
@@ -860,6 +883,7 @@ public record struct ContactEnumerator
 
     private Dictionary<string, Fixture>.ValueCollection.Enumerator _fixtureEnumerator;
     private Dictionary<Fixture, Contact>.ValueCollection.Enumerator _contactEnumerator;
+    private int _partIndex; // Mono
 
     /// <summary>
     /// Also include deleting contacts.
@@ -884,24 +908,32 @@ public record struct ContactEnumerator
 
     public bool MoveNext([NotNullWhen(true)] out Contact? contact)
     {
-        if (!_contactEnumerator.MoveNext())
+        // Mono Start
+        while (_fixtureEnumerator.Current != null)
         {
-            if (!_fixtureEnumerator.MoveNext())
+            while (_contactEnumerator.MoveNext())
             {
-                contact = null;
-                return false;
+                contact = _contactEnumerator.Current;
+                if (IncludeDeleting || !contact.Deleting)
+                    return true;
             }
 
+            if (_fixtureEnumerator.Current.GridParts is { } view && _partIndex < view.Parts.Length)
+            {
+                _contactEnumerator = view.Parts[_partIndex++].Contacts.Values.GetEnumerator();
+                continue;
+            }
+
+            if (!_fixtureEnumerator.MoveNext())
+                break;
+
+            _partIndex = 0;
             _contactEnumerator = _fixtureEnumerator.Current.Contacts.Values.GetEnumerator();
-            return MoveNext(out contact);
         }
 
-        contact = _contactEnumerator.Current;
-
-        if (!IncludeDeleting && contact.Deleting)
-            return MoveNext(out contact);
-
-        return true;
+        contact = null;
+        return false;
+        // Mono End
     }
 }
 

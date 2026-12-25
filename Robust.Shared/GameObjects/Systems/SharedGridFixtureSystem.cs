@@ -140,7 +140,7 @@ namespace Robust.Shared.GameObjects
             {
                 var tileBounds = rectangle.Translated(origin);
                 var bounds = ((Box2) tileBounds).Enlarged(_fixtureEnlargement);
-                var key = string.Create(CultureInfo.InvariantCulture, $"grid_chunk-{tileBounds.Left}-{tileBounds.Bottom}");
+                var key = GridFixtureId(tileBounds); // Mono
                 _newFixtures.Add(key, CreateGridFixture(uid, bounds));
             }
 
@@ -193,7 +193,12 @@ namespace Robust.Shared.GameObjects
             return updated;
         }
 
-        private static Fixture CreateGridFixture(EntityUid uid, Box2 bounds)
+        // Mono Start
+        internal static string GridFixtureId(Box2i tileBounds) =>
+            string.Create(CultureInfo.InvariantCulture, $"grid_chunk-{tileBounds.Left}-{tileBounds.Bottom}");
+
+        internal static PolygonShape CreateGridShape(Box2 bounds)
+        // Mono End
         {
             Span<Vector2> vertices = stackalloc Vector2[4];
             vertices[0] = bounds.BottomLeft;
@@ -203,10 +208,16 @@ namespace Robust.Shared.GameObjects
 
             var poly = new PolygonShape();
             poly.Set(vertices, 4);
+            // Mono Start
+            return poly;
+        }
 
+        private static Fixture CreateGridFixture(EntityUid uid, Box2 bounds)
+        {
 #pragma warning disable CS0618
             return new Fixture(
-                poly,
+                CreateGridShape(bounds),
+                // Mono End
                 MapGridHelpers.CollisionGroup,
                 MapGridHelpers.CollisionGroup,
                 true)

@@ -203,7 +203,23 @@ namespace Robust.Shared.Physics.Systems
             // to cache a bunch of stuff to make up for it.
 
             // Handle grids first as they're not stored on map broadphase at all.
+            // Mono Start
+            var changed = FlushGridContacts();
+            if (changed != null)
+            {
+                foreach (var grid in changed)
+                {
+                    if (movedGrids.Add(grid))
+                        _rescanned.Add(grid);
+                }
+            }
             HandleGridCollisions(movedGrids);
+            if (_rescanned.Count != 0)
+            {
+                movedGrids.ExceptWith(_rescanned);
+                _rescanned.Clear();
+            }
+            // Mono End
 
             // EZ
             if (moveBuffer.Count == 0)
@@ -248,6 +264,40 @@ namespace Robust.Shared.Physics.Systems
             moveBuffer.Clear();
             movedGrids.Clear();
         }
+
+        // Mono Start
+        private List<EntityUid> _rescanned = new();
+        internal virtual HashSet<EntityUid>? FlushGridContacts() => null;
+
+        private struct GridFixtures(MapChunk chunk, FixturesComponent manager)
+        {
+            private HashSet<string>.Enumerator _ids = chunk.Fixtures.GetEnumerator();
+            private (string Id, Fixture Fixture)[]? _override = chunk.GridContacts;
+            private int _index;
+
+            public bool MoveNext(out string id, out Fixture fixture)
+            {
+                if (_override == null)
+                {
+                    if (_ids.MoveNext())
+                    {
+                        id = _ids.Current;
+                        fixture = manager.Fixtures[id];
+                        return true;
+                    }
+                }
+                else if (_index < _override.Length)
+                {
+                    (id, fixture) = _override[_index++];
+                    return true;
+                }
+
+                id = null!;
+                fixture = null!;
+                return false;
+            }
+        }
+        // Mono End
 
         private void HandleGridCollisions(HashSet<EntityUid> movedGrids)
         {
@@ -322,10 +372,21 @@ namespace Robust.Shared.Physics.Systems
                         var physicsA = tuple.gridA.Comp3;
                         var physicsB = tuple.physicsQuery.GetComponent(gridBUid);
                         var fixturesB = tuple.fixturesQuery.Comp(gridBUid);
+                        // Mono Start
+                        var custom = tuple.gridA.Comp2.FilterGridContacts || gridBMapComp.FilterGridContacts;
+                        if (custom && (!physicsA.CanCollide || !physicsB.CanCollide ||
+                            !tuple._physicsSystem.ShouldCollideJoints(tuple.gridA.Owner, gridBUid)))
+                            return true;
+                        // Mono End
 
                         // Only care about chunks on other grid overlapping us.
                         while (gridAChunks.MoveNext(out var curChunkA))
                         {
+                            // Mono Start
+                            if (curChunkA.GridContacts is { Length: 0 })
+                                continue;
+                            // Mono End
+
                             var chunkAAabbInWorld =
                                 tuple.gridAToWorld.TransformBox(
                                     curChunkA.CachedBounds.Translated(curChunkA.Indices * tuple.gridA.Comp2.ChunkSize));
@@ -334,13 +395,19 @@ namespace Robust.Shared.Physics.Systems
 
                             while (gridBOverlaps.MoveNext(out var curChunkB))
                             {
-                                foreach (var fixAId in curChunkA.Fixtures)
-                                {
-                                    var fixtureA = tuple.gridA.Comp1.Fixtures[fixAId];
+                                // Mono Start
+                                if (curChunkB.GridContacts is { Length: 0 })
+                                    continue;
 
-                                    foreach (var fixBId in curChunkB.Fixtures)
+                                var a = new GridFixtures(curChunkA, tuple.gridA.Comp1);
+                                while (a.MoveNext(out var fixAId, out var fixtureA))
+                                {
+                                    var b = new GridFixtures(curChunkB, fixturesB);
+                                    while (b.MoveNext(out var fixBId, out var fixtureB))
                                     {
-                                        var fixtureB = fixturesB.Fixtures[fixBId];
+                                        if (custom && !SharedPhysicsSystem.ShouldCollide(fixtureA, fixtureB))
+                                            continue;
+                                        // Mono End
 
                                         // There's already a contact so ignore it.
                                         if (fixtureA.Contacts.ContainsKey(fixtureB))
@@ -365,6 +432,16 @@ namespace Robust.Shared.Physics.Systems
                                                         fixtureB, j,
                                                         physicsA, physicsB,
                                                         ContactFlags.Grid);
+
+                                                // Mono Start
+                                                if (custom && !physicsA.Awake && !physicsB.Awake && fixtureA.Contacts.ContainsKey(fixtureB))
+                                                {
+                                                    if (physicsA.BodyType != BodyType.Static)
+                                                        tuple._physicsSystem.SetAwake((tuple.gridA.Owner, physicsA), true);
+                                                    if (physicsB.BodyType != BodyType.Static)
+                                                        tuple._physicsSystem.SetAwake((gridBUid, physicsB), true);
+                                                }
+                                                // Mono End
 
                                                 // Early out now and ignore every other i/j pair
                                                 addedPair = true;
@@ -533,6 +610,7 @@ namespace Robust.Shared.Physics.Systems
 
         public void Refilter(EntityUid uid, Fixture fixture, TransformComponent? xform = null)
         {
+            fixture.GridParts?.Invalidate(); // Mono
             foreach (var contact in fixture.Contacts.Values)
             {
                 contact.Flags |= ContactFlags.Filter;

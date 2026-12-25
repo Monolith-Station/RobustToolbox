@@ -201,6 +201,18 @@ namespace Robust.Shared.Physics.Systems
             }
 #endif
 
+            // Mono Start
+            if (fixture.GridParts is { } view)
+            {
+                fixture.GridParts = null;
+                foreach (var part in view.Parts)
+                {
+                    if (part.Contacts.Count != 0)
+                        view.Retired.Add(part);
+                }
+            }
+            // Mono End
+
             foreach (var contact in fixture.Contacts.Values.ToArray())
             {
                 _physics.DestroyContact(contact);
@@ -348,6 +360,7 @@ namespace Robust.Shared.Physics.Systems
         public void SetRestitution(EntityUid uid, string fixtureId, Fixture fixture, float value, bool update = true, FixturesComponent? manager = null)
         {
             fixture.Restitution = value;
+            fixture.GridParts?.Invalidate(); // Mono
             if (update && Resolve(uid, ref manager))
                 FixtureUpdate(uid, manager: manager);
         }

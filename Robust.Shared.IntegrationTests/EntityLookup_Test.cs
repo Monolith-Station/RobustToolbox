@@ -287,6 +287,44 @@ namespace Robust.UnitTesting.Shared
             mapSystem.DeleteMap(spawnPos.MapId);
         }
 
+        // Mono Start
+        [Test]
+        public void ApproximateRangeMatchesCircleAcrossRotatedGrid()
+        {
+            var sim = RobustServerSimulation.NewSimulation().InitializeInstance();
+            var em = sim.Resolve<IEntityManager>();
+            var maps = em.System<SharedMapSystem>();
+            var xforms = em.System<SharedTransformSystem>();
+            var lookup = em.System<EntityLookupSystem>();
+            maps.CreateMap(MapId);
+            var grid = SetupGrid(MapId, maps, em);
+            xforms.SetLocalRotation(grid, Angle.FromDegrees(37));
+            var center = xforms.ToMapCoordinates(new EntityCoordinates(grid, new Vector2(0.5f)));
+            var source = GetPhysicsEntity(em, center, radius: 0.02f);
+            var corner = GetPhysicsEntity(em, xforms.ToMapCoordinates(new EntityCoordinates(grid, new Vector2(0.82f))), radius: 0.02f);
+            GetPhysicsEntity(em, center, hard: false);
+            em.Spawn(null, center);
+            var keep = em.Spawn();
+            var circle = new PhysShapeCircle(0.35f, center.Position);
+            for (var bits = 0; bits <= (int) LookupFlags.All; bits++)
+            {
+                if (((LookupFlags) bits & ~LookupFlags.All) != 0)
+                    continue;
+
+                var flags = (LookupFlags) bits | LookupFlags.Approximate;
+                var expected = new HashSet<EntityUid> { source, keep };
+                var actual = new HashSet<EntityUid>(expected);
+                lookup.GetEntitiesIntersecting(MapId, circle, Transform.Empty, expected, flags);
+                expected.Remove(source);
+                lookup.GetEntitiesInRange(source, circle.Radius, actual, flags);
+                Assert.That(actual.SequenceEqual(expected), Is.True, flags.ToString());
+                if ((flags & LookupFlags.All) == LookupFlags.All)
+                    Assert.That(actual, Does.Contain(corner));
+            }
+            maps.DeleteMap(MapId);
+        }
+        // Mono End
+
         [Test, TestCaseSource(nameof(InRangeCases))]
         public void TestMapNoFixtureInRange(bool physics, MapCoordinates spawnPos, MapCoordinates queryPos, float range, bool result)
         {

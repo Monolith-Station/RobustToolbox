@@ -729,6 +729,15 @@ public sealed partial class EntityLookupSystem
         if (mapId == MapId.Nullspace)
             return;
 
+        // Mono Start
+        if ((flags & LookupFlags.Approximate) != 0)
+        {
+            var bounds = new ApproximateRange(range, worldPos);
+            AddEntitiesIntersecting(mapId, entities, bounds, Physics.Transform.Empty, flags);
+            return;
+        }
+        // Mono End
+
         var shape = new PhysShapeCircle(range, worldPos);
         AddEntitiesIntersecting(mapId, entities, shape, Physics.Transform.Empty, flags);
     }
@@ -838,6 +847,19 @@ public sealed partial class EntityLookupSystem
     }
 
     #endregion
+
+    // Mono Start
+    private record struct ApproximateRange(float Radius, Vector2 Position) : IPhysShape
+    {
+        public int ChildCount => 1;
+        public ShapeType ShapeType => ShapeType.Unknown;
+
+        public Box2 ComputeAABB(Transform transform, int childIndex)
+            => PhysShapeCircle.ComputeAABB(transform, childIndex, Position, Radius);
+
+        public bool Equals(IPhysShape? other) => other is ApproximateRange range && Equals(range);
+    }
+    // Mono End
 
     private record struct AnyEntityQueryState<T>(
         bool Found,

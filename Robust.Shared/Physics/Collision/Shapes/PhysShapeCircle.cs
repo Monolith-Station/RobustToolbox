@@ -50,13 +50,18 @@ namespace Robust.Shared.Physics.Collision.Shapes
             return MathF.PI * Radius * Radius;
         }
 
+        // Mono Start
         public Box2 ComputeAABB(Transform transform, int childIndex)
+            => ComputeAABB(transform, childIndex, Position, Radius);
+
+        internal static Box2 ComputeAABB(Transform transform, int childIndex, Vector2 position, float radius)
         {
             DebugTools.Assert(childIndex == 0);
 
-            var p = transform.Position + Transform.Mul(transform.Quaternion2D, Position);
-            return new Box2(p.X - Radius, p.Y - Radius, p.X + Radius, p.Y + Radius);
+            var p = transform.Position + Transform.Mul(transform.Quaternion2D, position);
+            return new Box2(p.X - radius, p.Y - radius, p.X + radius, p.Y + radius);
         }
+        // Mono End
 
         public Box2 CalcLocalBounds()
         {

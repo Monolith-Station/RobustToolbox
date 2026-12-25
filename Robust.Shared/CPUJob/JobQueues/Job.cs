@@ -25,7 +25,7 @@ namespace Robust.Shared.CPUJob.JobQueues
         /// <summary>
         ///     Represents the status of this job as a regular task.
         /// </summary>
-        public Task<T?> AsTask { get; }
+        public Task<T?> AsTask => GetCompletionSource().Task; // Mono
 
         public T? Result { get; private set; }
         public Exception? Exception { get; private set; }
@@ -36,7 +36,10 @@ namespace Robust.Shared.CPUJob.JobQueues
         protected readonly IStopwatch StopWatch;
 
         // TCS for the Task property.
-        private readonly TaskCompletionSource<T?> _taskTcs;
+        // Mono Start
+        private static TaskCompletionSource<T?> CompletedWithoutTask = new();
+        private TaskCompletionSource<T?>? _taskTcs;
+        // Mono End
 
         // TCS to call to resume the suspended job.
         private TaskCompletionSource<object?>? _resume;
@@ -52,10 +55,25 @@ namespace Robust.Shared.CPUJob.JobQueues
             MaxTime = maxTime;
             StopWatch = stopwatch;
             Cancellation = cancellation;
-
-            _taskTcs = new TaskCompletionSource<T?>();
-            AsTask = _taskTcs.Task;
         }
+
+        // Mono Start
+        private TaskCompletionSource<T?> GetCompletionSource()
+        {
+            while (true)
+            {
+                var current = Volatile.Read(ref _taskTcs);
+                if (current != null && current != CompletedWithoutTask)
+                    return current;
+
+                var source = new TaskCompletionSource<T?>();
+                if (current == CompletedWithoutTask)
+                    source.SetResult(Result);
+                if (Interlocked.CompareExchange(ref _taskTcs, source, current) == current)
+                    return source;
+            }
+        }
+        // Mono End
 
         /// <summary>
         ///     Suspends the current task immediately, yielding to other running jobs.
@@ -100,10 +118,12 @@ namespace Robust.Shared.CPUJob.JobQueues
             var result = await task;
 
             // Immediately block on resume so that everything stays correct.
+            // Mono Start
+            var resume = _resume = new TaskCompletionSource<object?>();
             Status = JobStatus.Paused;
-            _resume = new TaskCompletionSource<object?>();
 
-            await _resume.Task;
+            await resume.Task;
+            // Mono End
 
             return result;
         }
@@ -121,16 +141,26 @@ namespace Robust.Shared.CPUJob.JobQueues
             await task;
 
             // Immediately block on resume so that everything stays correct.
-            _resume = new TaskCompletionSource<object?>();
+            // Mono Start
+            var resume = _resume = new TaskCompletionSource<object?>();
             Status = JobStatus.Paused;
 
-            await _resume.Task;
+            await resume.Task;
+            // Mono End
         }
 
         public void Run()
         {
             StopWatch.Restart();
-            _workInProgress ??= ProcessWrap();
+            // Mono Start
+            if (Status == JobStatus.Pending)
+            {
+                _workInProgress = ProcessWrap();
+                DebugTools.Assert(Status is JobStatus.Finished or JobStatus.Waiting || _resume != null,
+                    "Job suspended without _resume set. Did you await on an external task without using WaitAsyncTask?");
+                return;
+            }
+            // Mono End
 
             if (Status == JobStatus.Finished)
             {
@@ -168,19 +198,17 @@ namespace Robust.Shared.CPUJob.JobQueues
             {
                 Cancellation.ThrowIfCancellationRequested();
 
-                // Making sure that the task starts inside the Running block,
-                // where the stopwatch is correctly set and such.
-                await SuspendNow();
+                Status = JobStatus.Running; // Mono
                 Result = await Process();
 
                 // TODO: not sure if it makes sense to connect Task directly up
                 // to the return value of this method/Process.
                 // Maybe?
-                _taskTcs.TrySetResult(Result);
+                Interlocked.CompareExchange(ref _taskTcs, CompletedWithoutTask, null)?.TrySetResult(Result); // Mono
             }
             catch (OperationCanceledException)
             {
-                _taskTcs.TrySetCanceled();
+                GetCompletionSource().TrySetCanceled(); // Mono
             }
             catch (Exception e)
             {
@@ -188,7 +216,7 @@ namespace Robust.Shared.CPUJob.JobQueues
                 // I feel that people might forget to check whether the job failed.
                 _sawmill.Error("Job failed on exception:\n{0}", e);
                 Exception = e;
-                _taskTcs.TrySetException(e);
+                GetCompletionSource().TrySetException(e); // Mono
             }
             finally
             {

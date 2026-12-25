@@ -12,6 +12,7 @@ using Robust.Shared.Maths;
 using Robust.Shared.Physics;
 using Robust.Shared.Physics.Components;
 using Robust.Shared.Physics.Dynamics;
+using Robust.Shared.Physics.Dynamics.Contacts;
 using Robust.Shared.Physics.Systems;
 
 namespace Robust.Server.Physics;
@@ -41,6 +42,15 @@ public sealed partial class GridContactSystem : EntitySystem
         if (!TryComp(grid, out MapGridComponent? mapGrid) || HasComp<MapComponent>(grid) ||
             mapGrid.TileSize != 1 || TerminatingOrDeleted(grid))
             return false;
+
+        if (!mapGrid.FilterGridContacts && TryComp(grid, out PhysicsComponent? body))
+        {
+            foreach (var contact in body.Contacts)
+            {
+                if ((contact.Flags & ContactFlags.Grid) != 0)
+                    contact.Flags |= ContactFlags.Filter;
+            }
+        }
 
         mapGrid.FilterGridContacts = true;
         _providers.Add(grid, provider);

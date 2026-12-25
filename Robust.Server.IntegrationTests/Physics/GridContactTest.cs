@@ -26,6 +26,51 @@ public sealed class GridContactTest : RobustIntegrationTest
         return tiles;
     }
 
+    [TestCase(false)]
+    [TestCase(true)]
+    public async Task EnableRefiltersStationaryContacts(bool compatible)
+    {
+        var server = StartServer();
+        await server.WaitIdleAsync();
+        var maps = server.System<SharedMapSystem>();
+        var physics = server.System<SharedPhysicsSystem>();
+        var contacts = server.System<GridContactSystem>();
+        await server.WaitAssertion(() =>
+        {
+            maps.CreateMap(out var id);
+            var host = maps.CreateGridEntity(id);
+            var probe = maps.CreateGridEntity(id);
+            maps.SetTiles(host, Square(2));
+            maps.SetTiles(probe, Square(2));
+            physics.SetBodyType(host, BodyType.Static);
+            physics.SetBodyType(probe, BodyType.Dynamic);
+            var body = server.EntMan.GetComponent<PhysicsComponent>(probe);
+            var fixtures = server.EntMan.GetComponent<FixturesComponent>(host);
+            if (!compatible)
+            {
+                var (key, fixture) = fixtures.Fixtures.Single();
+                physics.SetCollisionMask(host, key, fixture, 1);
+                physics.SetCollisionLayer(host, key, fixture, 1);
+            }
+
+            server.System<SharedTransformSystem>().SetLocalPosition(probe, new Vector2(1.99f, 0));
+            physics.Update(0.001f);
+            Assert.That(physics.GetContacts((host, fixtures)).MoveNext(out var original));
+            Assert.That(original!.IsTouching);
+            physics.SetAwake((probe, body), false);
+            physics.MovedGrids.Clear();
+            Assert.That(contacts.Enable(host, static (_, _, _, _) => { }));
+            physics.Update(0.001f);
+            Assert.That(host.Comp!.Chunks[Vector2i.Zero].GridContacts, Is.Null);
+            Assert.That(body.ContactCount, Is.EqualTo(compatible ? 1 : 0));
+            if (compatible)
+            {
+                Assert.That(physics.GetContacts((host, fixtures)).MoveNext(out var retained));
+                Assert.That(retained, Is.SameAs(original));
+            }
+        });
+    }
+
     [TestCase(true)]
     [TestCase(false)]
     public async Task StationaryGate(bool hostFirst)

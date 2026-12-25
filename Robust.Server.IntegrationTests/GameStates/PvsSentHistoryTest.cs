@@ -89,6 +89,50 @@ public sealed class PvsSentHistoryTest : RobustIntegrationTest
 
     // Mono Start
     [Test]
+    public async Task LatestAckReleasesEntryBudget()
+    {
+        await using var pair = await StartConnectedPair();
+        var (client, server) = pair;
+        var pvs = server.System<PvsSystem>();
+        await server.WaitPost(() =>
+        {
+            server.CfgMan.SetCVar(CVars.NetPVS, true);
+            server.CfgMan.SetCVar(CVars.NetPvsAsync, false);
+        });
+        await RunTicksSync(server, client, 10);
+        var session = server.PlayerMan.Sessions.First();
+        EntityCoordinates coords = default;
+        await server.WaitPost(() =>
+        {
+            var map = server.System<SharedMapSystem>().CreateMap();
+            coords = new EntityCoordinates(map, default);
+            var player = server.EntMan.SpawnAttachedTo(null, coords);
+            server.PlayerMan.SetAttachedEntity(session, player);
+            server.PlayerMan.JoinGame(session);
+        });
+        await RunTicksSync(server, client, 30);
+        await server.WaitRunTicks(3);
+        var older = server.Timing.CurTick - 1;
+        await server.WaitPost(() =>
+        {
+            server.CfgMan.SetCVar(CVars.NetPvsUnackedEnterBudget, 4);
+            for (var i = 0; i < 8; i++)
+                server.EntMan.SpawnAttachedTo(null, coords);
+        });
+        await server.WaitRunTicks(1);
+        var data = pvs.PlayerData[session];
+        Assert.That(data.Budget.NewCount, Is.EqualTo(4));
+        await server.WaitPost(() => pvs.OnClientAck(session, older));
+        await server.WaitRunTicks(1);
+        Assert.That(data.LastReceivedAck, Is.EqualTo(older));
+        Assert.That(data.Budget.NewCount, Is.Zero);
+        Assert.That(data.Budget.EnteringSent, Is.EqualTo(4));
+        await server.WaitPost(() => pvs.OnClientAck(session, server.Timing.CurTick - 1));
+        await server.WaitRunTicks(1);
+        Assert.That(data.Budget.NewCount, Is.EqualTo(4));
+    }
+
+    [Test]
     public async Task ReliableAckSurvivesContinuousDeletions()
     {
         await using var pair = await StartConnectedPair();

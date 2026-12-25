@@ -148,6 +148,9 @@ internal sealed partial class PvsSystem
         }
 
         // Mono Start
+        if (ackedTick == _gameTiming.CurTick - 1)
+            session.LastEnteringSent = 0;
+
         if (release != null)
             _entDataListPool.Return(release);
         // Mono End

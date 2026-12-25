@@ -24,6 +24,7 @@ internal sealed partial class PvsSystem
         using var _ = Histogram.WithLabels("Serialize States").NewTimer();
         var opts = new ParallelOptions {MaxDegreeOfParallelism = _parallelMgr.ParallelProcessCount};
         _oldestAck = GameTick.MaxValue.Value;
+        BeginProfileTick(); // Mono
         Parallel.For(-1, _sessions.Length, opts, SerializeState);
     }
 
@@ -38,7 +39,7 @@ internal sealed partial class PvsSystem
             ServerGameStateManager.PvsEventSource.Log.WorkStart(_gameTiming.CurTick.Value, i, guid);
 
             if (i >= 0)
-                SerializeSessionState(_sessions[i]);
+                SerializeSessionState(_sessions[i], i); // Mono
             else
                 _replay.Update();
 
@@ -55,9 +56,9 @@ internal sealed partial class PvsSystem
     }
 
     /// <summary>
-    /// Get and serialize a <see cref="GameState"/> for a single session.
+    /// Mono - Get and serialize a <see cref="GameState"/> for a single session.
     /// </summary>
-    private void SerializeSessionState(PvsSession data)
+    private void SerializeSessionState(PvsSession data, int index)
     {
         var state = ComputeSessionState(data);
         InterlockedHelper.Min(ref _oldestAck, data.FromTick.Value);
@@ -69,6 +70,10 @@ internal sealed partial class PvsSystem
         {
             data.StateStream = data.GetStateBuffer();
             _serializer.SerializeDirect(data.StateStream, state);
+            // Mono Start
+            if (_profileSample >= 0)
+                ProfilePrepared(data, index);
+            // Mono End
         }
 
         ClearSessionState(data);

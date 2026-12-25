@@ -60,10 +60,10 @@ namespace Robust.Shared.Timing
 
         private static readonly Histogram _frameTimeHistogram = Metrics.CreateHistogram(
             "robust_game_loop_frametime",
-            "Histogram of frametimes in ms",
+            "Histogram of server tick callback durations in seconds", // Mono
             new HistogramConfiguration
             {
-                Buckets = Histogram.ExponentialBuckets(.001, 1.5, 10)
+                Buckets = [.. Histogram.ExponentialBuckets(.001, 1.5, 10), .05, .075, .1, .25, .5, 1] // Mono
             });
 
         private readonly IGameTiming _timing;

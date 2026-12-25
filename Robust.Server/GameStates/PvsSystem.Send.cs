@@ -50,6 +50,10 @@ internal sealed partial class PvsSystem
             };
 
             _netMan.ServerSendMessage(msg, data.Session.Channel);
+            // Mono Start
+            if (_profileSample >= 0 && msg.HasWritten)
+                ProfileWritten(data, msg, sendTick);
+            // Mono End
             // The channel can disconnect between our check and the network manager's check.
             if (msg.HasWritten && msg.ShouldSendReliably())
             {

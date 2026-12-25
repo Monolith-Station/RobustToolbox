@@ -428,6 +428,15 @@ cmd-listplayers-help = Usage: {$command}
 cmd-kick-desc = Kicks a connected player out of the server, disconnecting them.
 cmd-kick-help = Usage: {$command} <PlayerIndex> [<Reason>]
 
+# Mono Start
+cmd-pvsprofile-desc = Samples outgoing game states for the server's metrics endpoint.
+cmd-pvsprofile-help = Usage: {$command} [0-300s]. Leave blank for status or use 0 to stop.
+cmd-pvsprofile-server = Run pvsprofile from the server console.
+cmd-pvsprofile-metrics = Server metrics are off. Check metrics.host and metrics.port before enabling metrics.enabled.
+cmd-pvsprofile-active = PVS sampling is on for another {$seconds}s.
+cmd-pvsprofile-off = PVS sampling is off.
+# Mono End
+
 # Spin command
 cmd-spin-desc = Causes an entity to spin. Default entity is the attached player's parent.
 cmd-spin-help = Usage: {$command} velocity [drag] [entityUid]

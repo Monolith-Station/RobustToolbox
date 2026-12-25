@@ -156,6 +156,8 @@ internal sealed class PvsSession(ICommonSession session, ResizableMemoryRegion<P
     /// </summary>
     public MemoryStream? StateStream;
 
+    internal PvsRateWindow ProfileWindow; // Mono
+
     /// <summary>
     /// <see cref="_stateBuffer"/> gets replaced once states fit in this many bytes again. This is to stop temporary large states inflating memory forever.
     /// </summary>
@@ -323,3 +325,36 @@ internal struct PvsBudget
     /// </summary>
     public int EnteringSent;
 }
+
+// Mono Start
+internal struct PvsRateWindow
+{
+    private TimeSpan _epoch;
+    private TimeSpan _start;
+    private GameTick _lastTick;
+    private long _bytes;
+
+    internal double? Observe(TimeSpan epoch, TimeSpan now, GameTick tick, int size)
+    {
+        if (_epoch != epoch || _lastTick + 1 != tick)
+        {
+            _epoch = epoch;
+            _start = now;
+            _bytes = 0;
+        }
+
+        _lastTick = tick;
+        var elapsed = (now - _start).TotalSeconds;
+        if (elapsed < 5)
+        {
+            _bytes += size;
+            return null;
+        }
+
+        var rate = _bytes / elapsed;
+        _start = now;
+        _bytes = size;
+        return rate;
+    }
+}
+// Mono End

@@ -28,6 +28,7 @@ public sealed partial class GridContactSystem : EntitySystem
     private HashSet<(EntityUid Grid, Vector2i Chunk)> _pending = new();
     private HashSet<(EntityUid Grid, Vector2i Chunk)> _processing = new();
     private HashSet<EntityUid> _changed = new();
+    private HashSet<EntityUid>? _refiltered;
     private List<Fixture> _retired = new();
     private List<Box2i> _rows = new();
     private List<(string, Fixture)> _view = new();
@@ -52,6 +53,7 @@ public sealed partial class GridContactSystem : EntitySystem
             }
         }
 
+        _refiltered ??= new();
         mapGrid.FilterGridContacts = true;
         _providers.Add(grid, provider);
         InvalidateGrid(grid);
@@ -111,9 +113,11 @@ public sealed partial class GridContactSystem : EntitySystem
             _pending.Add((ev.Entity.Owner, change.ChunkIndex));
     }
 
+    internal void Refilter(EntityUid grid) => _refiltered?.Add(grid);
+
     internal HashSet<EntityUid>? Flush()
     {
-        if (_pending.Count == 0 && _retired.Count == 0)
+        if (_pending.Count == 0 && _retired.Count == 0 && _refiltered is not { Count: > 0 })
             return null;
 
         _changed.Clear();
@@ -141,6 +145,11 @@ public sealed partial class GridContactSystem : EntitySystem
             _retired.Clear();
         } while (_pending.Count != 0);
 
+        if (_refiltered is { Count: > 0 })
+        {
+            _changed.UnionWith(_refiltered);
+            _refiltered.Clear();
+        }
         _changed.RemoveWhere(InvalidGrid);
         return _changed.Count == 0 ? null : _changed;
     }

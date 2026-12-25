@@ -503,5 +503,7 @@ namespace Robust.Shared.Physics.Dynamics.Contacts
         /// Set after a contact has been deleted and returned to the contact pool.
         /// </summary>
         Deleted = 1 << 5,
+
+        RetiredGridPart = 1 << 6, // Mono
     }
 }

@@ -9,6 +9,7 @@ using Robust.Shared.Map.Components;
 using Robust.Shared.Physics.Collision.Shapes;
 using Robust.Shared.Physics.Components;
 using Robust.Shared.Physics.Dynamics;
+using Robust.Shared.Physics.Dynamics.Contacts; // Mono
 using Robust.Shared.Physics.Events;
 using Robust.Shared.Serialization;
 using Robust.Shared.Timing;
@@ -207,8 +208,11 @@ namespace Robust.Shared.Physics.Systems
                 fixture.GridParts = null;
                 foreach (var part in view.Parts)
                 {
-                    if (part.Contacts.Count != 0)
-                        view.Retired.Add(part);
+                    if (part.Contacts.Count == 0)
+                        continue;
+                    foreach (var contact in part.Contacts.Values)
+                        contact.Flags |= ContactFlags.RetiredGridPart;
+                    view.Retired.Add(part);
                 }
             }
             // Mono End

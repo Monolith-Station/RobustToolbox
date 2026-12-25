@@ -408,7 +408,7 @@ public abstract partial class SharedPhysicsSystem
                     node = node.Next;
 
                     // Has this contact already been added to an island / is it pre-init?
-                    if ((contact.Flags & (ContactFlags.Island | ContactFlags.PreInit)) != 0x0) continue;
+                    if ((contact.Flags & (ContactFlags.Island | ContactFlags.PreInit | ContactFlags.RetiredGridPart)) != 0x0) continue; // Mono
 
                     // Is this contact solid and touching?
                     if (!contact.Enabled || !contact.IsTouching) continue;

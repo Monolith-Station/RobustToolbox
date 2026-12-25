@@ -205,20 +205,9 @@ namespace Robust.Shared.Physics.Systems
             // Handle grids first as they're not stored on map broadphase at all.
             // Mono Start
             var changed = FlushGridContacts();
-            if (changed != null)
-            {
-                foreach (var grid in changed)
-                {
-                    if (movedGrids.Add(grid))
-                        _rescanned.Add(grid);
-                }
-            }
             HandleGridCollisions(movedGrids);
-            if (_rescanned.Count != 0)
-            {
-                movedGrids.ExceptWith(_rescanned);
-                _rescanned.Clear();
-            }
+            if (changed != null)
+                HandleGridCollisions(changed, rescan: true);
             // Mono End
 
             // EZ
@@ -266,8 +255,8 @@ namespace Robust.Shared.Physics.Systems
         }
 
         // Mono Start
-        private List<EntityUid> _rescanned = new();
         internal virtual HashSet<EntityUid>? FlushGridContacts() => null;
+        internal virtual void RefilterGrid(EntityUid uid) { }
 
         private struct GridFixtures(MapChunk chunk, FixturesComponent manager)
         {
@@ -299,12 +288,16 @@ namespace Robust.Shared.Physics.Systems
         }
         // Mono End
 
-        private void HandleGridCollisions(HashSet<EntityUid> movedGrids)
+        private void HandleGridCollisions(HashSet<EntityUid> movedGrids, bool rescan = false) // Mono
         {
             // TODO: Could move this into its own job.
             // Ideally we'd just have some way to flag an entity as "AABB moves not proxy" into its own movebuffer.
             foreach (var gridAUid in movedGrids)
             {
+                // Mono Start
+                if (rescan && _physicsSystem.MovedGrids.Contains(gridAUid))
+                    continue;
+                // Mono End
                 var gridAMapComp = _gridQuery.GetComponent(gridAUid);
                 var xform = _xformQuery.GetComponent(gridAUid);
 
@@ -332,7 +325,8 @@ namespace Robust.Shared.Physics.Systems
                     _transform,
                     _fixturesQuery,
                     _physicsQuery,
-                    _xformQuery);
+                    _xformQuery,
+                    rescan ? movedGrids : null); // Mono
 
                 _map.FindGridsIntersecting(xform.MapID, aabb, ref state,
                     static (EntityUid gridBUid, MapGridComponent gridBMapComp,
@@ -345,7 +339,8 @@ namespace Robust.Shared.Physics.Systems
                             SharedTransformSystem xformSystem,
                             EntityQuery<FixturesComponent> fixturesQuery,
                             EntityQuery<PhysicsComponent> physicsQuery,
-                            EntityQuery<TransformComponent> xformQuery) tuple) =>
+                            EntityQuery<TransformComponent> xformQuery,
+                            HashSet<EntityUid>? rescans) tuple) => // Mono
                     {
                         if (tuple.gridA.Owner == gridBUid ||
                         !tuple.xformQuery.TryGetComponent(gridBUid, out var collidingXform))
@@ -353,8 +348,14 @@ namespace Robust.Shared.Physics.Systems
                             return true;
                         }
 
+                        // Mono Start
+                        var custom = tuple.gridA.Comp2.FilterGridContacts || gridBMapComp.FilterGridContacts;
+                        if (tuple.rescans != null && (!custom || tuple._physicsSystem.MovedGrids.Contains(gridBUid)))
+                            return true;
+
                         // If the other entity is lower ID and also moved then let that handle the collision.
-                        if (tuple.gridA.Owner.Id > gridBUid.Id && tuple._physicsSystem.MovedGrids.Contains(gridBUid))
+                        if (tuple.gridA.Owner.Id > gridBUid.Id && (tuple.rescans ?? tuple._physicsSystem.MovedGrids).Contains(gridBUid))
+                        // Mono End
                         {
                             return true;
                         }
@@ -373,7 +374,6 @@ namespace Robust.Shared.Physics.Systems
                         var physicsB = tuple.physicsQuery.GetComponent(gridBUid);
                         var fixturesB = tuple.fixturesQuery.Comp(gridBUid);
                         // Mono Start
-                        var custom = tuple.gridA.Comp2.FilterGridContacts || gridBMapComp.FilterGridContacts;
                         if (custom && (!physicsA.CanCollide || !physicsB.CanCollide ||
                             !tuple._physicsSystem.ShouldCollideJoints(tuple.gridA.Owner, gridBUid)))
                             return true;
@@ -621,6 +621,11 @@ namespace Robust.Shared.Physics.Systems
 
             if (xform.MapUid == null)
                 return;
+
+            // Mono Start
+            if (xform.GridUid == uid && xform.MapUid != uid)
+                RefilterGrid(uid);
+            // Mono End
 
             if (!_xformQuery.TryGetComponent(xform.Broadphase?.Uid, out var broadphase))
                 return;

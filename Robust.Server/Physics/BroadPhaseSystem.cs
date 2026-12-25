@@ -14,6 +14,7 @@ namespace Robust.Server.Physics
         private GridContactSystem? _contacts;
 
         internal override HashSet<EntityUid>? FlushGridContacts() => _contacts?.Flush();
+        internal override void RefilterGrid(EntityUid uid) => _contacts?.Refilter(uid);
         // Mono End
 
         public override void Initialize()

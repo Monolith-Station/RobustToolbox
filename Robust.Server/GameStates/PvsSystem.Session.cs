@@ -30,7 +30,7 @@ internal sealed partial class PvsSystem
         if (!PlayerData.TryGetValue(session, out var pvsSession))
         {
             var memoryRegion = CreateSessionDataMemory();
-            PlayerData[session] = pvsSession = new(session, memoryRegion, SentHistorySize);
+            PlayerData[session] = pvsSession = new(session, memoryRegion, DirtyBufferSize); // Mono
         }
 
         return pvsSession;
@@ -184,13 +184,14 @@ internal sealed partial class PvsSystem
             _disconnected.Add(e.Session);
     }
     
-    private void ResizeSendHistory(PvsSession session)
+    // Mono Start
+    private void ResizeSendHistory(PvsSession session, int capacity, (GameTick Key, List<PvsIndex> Value)? oldest = null)
     {
         var old = session.PreviouslySent;
-        if (old.Capacity == SentHistorySize)
-            return;
-
-        session.PreviouslySent = new(SentHistorySize);
+        session.PreviouslySent = new(capacity);
+        if (oldest is { } entry)
+            session.PreviouslySent.Add(entry.Key, entry.Value);
+        // Mono End
         foreach (var (tick, sent) in old.OrderBy(x => x.Key))
         {
             if (session.PreviouslySent.Add(tick, sent, out var removed))

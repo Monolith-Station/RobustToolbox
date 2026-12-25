@@ -15,8 +15,10 @@ public sealed class PvsSentHistoryTest : RobustIntegrationTest
     /// </summary>
     [Test]
     [TestCase(10)]
+    [TestCase(21)] // Mono
     [TestCase(60)]
     [TestCase(90)]
+    [TestCase(1026)] // Mono
     public async Task LateAckMarksEntitiesAcked(int threshold)
     {
         await using var pair = await StartConnectedPair();
@@ -44,6 +46,10 @@ public sealed class PvsSentHistoryTest : RobustIntegrationTest
         await RunTicksSync(server, client, 40);
 
         await server.WaitPost(() => server.CfgMan.SetCVar(CVars.NetForceAckThreshold, threshold));
+        // Mono Start
+        threshold = Math.Min(threshold, 1023);
+        Assert.That(pvs.ForceAckThreshold, Is.EqualTo(threshold));
+        // Mono End
 
         // Only run the server from here so that the client stops acking.
         await server.WaitRunTicks(3);
@@ -54,13 +60,16 @@ public sealed class PvsSentHistoryTest : RobustIntegrationTest
 
         // The oldest unacked state is kept separately if the history overflows so use the one after it.
         var sentTick = lastAck + 2;
-        Assert.That(data.PreviouslySent.Capacity, NUnit.Framework.Is.EqualTo(pvs.SentHistorySize));
+        Assert.That(data.PreviouslySent.Capacity, Is.EqualTo(PvsSystem.DirtyBufferSize)); // Mono
 
         // Run up to the tick before the server would force an ack.
         var lastSent = data.PreviouslySent.Keys.Max();
         await server.WaitRunTicks((int) (lastAck.Value + (uint) threshold - lastSent.Value));
         Assert.That(data.LastReceivedAck, NUnit.Framework.Is.EqualTo(lastAck));
-        Assert.That(data.Overflow, NUnit.Framework.Is.Null);
+        // Mono Start
+        Assert.That(data.PreviouslySent.Capacity, Is.LessThanOrEqualTo(pvs.SentHistorySize));
+        Assert.That(data.Overflow, Is.Null);
+        // Mono End
 
         await server.WaitPost(() => pvs.OnClientAck(session, sentTick));
         await server.WaitRunTicks(1);
@@ -71,5 +80,106 @@ public sealed class PvsSentHistoryTest : RobustIntegrationTest
             var index = sEntMan.GetComponent<MetaDataComponent>(sEnt).PvsData;
             Assert.That(data.DataMemory.GetRef(index.Index).EntityLastAcked, NUnit.Framework.Is.EqualTo(sentTick));
         });
+
+        // Mono Start
+        await server.WaitPost(() => server.CfgMan.SetCVar(CVars.NetForceAckThreshold, 10));
+        Assert.That(data.PreviouslySent.Capacity, Is.LessThanOrEqualTo(pvs.SentHistorySize));
+        // Mono End
     }
+
+    // Mono Start
+    [Test]
+    public async Task ReliableAckSurvivesContinuousDeletions()
+    {
+        await using var pair = await StartConnectedPair();
+        var (client, server) = pair;
+        var pvs = server.System<PvsSystem>();
+        await server.WaitPost(() =>
+        {
+            server.CfgMan.SetCVar(CVars.NetPVS, true);
+            server.CfgMan.SetCVar(CVars.NetPvsAsync, false);
+            server.CfgMan.SetCVar(CVars.NetForceAckThreshold, 0);
+        });
+        await RunTicksSync(server, client, 10);
+        var session = server.PlayerMan.Sessions.First();
+        EntityUid player = default;
+        await server.WaitPost(() =>
+        {
+            var map = server.System<SharedMapSystem>().CreateMap();
+            player = server.EntMan.SpawnAttachedTo(null, new EntityCoordinates(map, default));
+            server.PlayerMan.SetAttachedEntity(session, player);
+            server.PlayerMan.JoinGame(session);
+        });
+        await RunTicksSync(server, client, 10);
+        for (var i = 0; i < 5; i++)
+        {
+            await server.WaitPost(() =>
+            {
+                var victim = server.EntMan.SpawnAttachedTo(null, new EntityCoordinates(player, default));
+                server.EntMan.DeleteEntity(victim);
+            });
+            await server.WaitRunTicks(1);
+        }
+        await server.WaitAssertion(() =>
+        {
+            var data = pvs.PlayerData[session];
+            var index = server.EntMan.GetComponent<MetaDataComponent>(player).PvsData.Index;
+            Assert.That(data.DataMemory.GetRef(index).EntityLastAcked, Is.EqualTo(server.Timing.CurTick - 2));
+        });
+    }
+
+    [Test]
+    public async Task ShorterThresholdRejectsRetiredIndices()
+    {
+        await using var pair = await StartConnectedPair();
+        var (client, server) = pair;
+        var pvs = server.System<PvsSystem>();
+        var ents = server.EntMan;
+        await server.WaitPost(() =>
+        {
+            server.CfgMan.SetCVar(CVars.NetPVS, true);
+            server.CfgMan.SetCVar(CVars.NetPvsAsync, true);
+            server.CfgMan.SetCVar(CVars.NetForceAckThreshold, 60);
+        });
+        await RunTicksSync(server, client, 10);
+        var session = server.PlayerMan.Sessions.First();
+        var victims = new List<EntityUid>();
+        await server.WaitPost(() =>
+        {
+            var map = server.System<SharedMapSystem>().CreateMap();
+            var coords = new EntityCoordinates(map, default);
+            var player = ents.SpawnAttachedTo(null, coords);
+            for (var i = 0; i < 20; i++)
+                victims.Add(ents.SpawnAttachedTo(null, coords));
+            server.PlayerMan.SetAttachedEntity(session, player);
+            server.PlayerMan.JoinGame(session);
+        });
+        await RunTicksSync(server, client, 30);
+        await server.WaitRunTicks(60 - (int) server.Timing.CurTick.Value);
+        var data = pvs.PlayerData[session];
+        var sent = server.Timing.CurTick - 1;
+        var index = ents.GetComponent<MetaDataComponent>(victims[0]).PvsData;
+        Assert.That(data.PreviouslySent[sent], Does.Contain(index));
+        await server.WaitPost(() =>
+        {
+            foreach (var victim in victims)
+                ents.DeleteEntity(victim);
+        });
+        await server.WaitRunTicks(20);
+        await server.WaitPost(() =>
+        {
+            server.CfgMan.SetCVar(CVars.NetForceAckThreshold, 10);
+            Assert.That(data.PreviouslySent.ContainsKey(sent), Is.True);
+            pvs.OnClientAck(session, sent);
+        });
+        await server.WaitRunTicks(1);
+        await server.WaitAssertion(() =>
+        {
+            Assert.That(data.DataMemory.GetRef(index.Index).LastSeen.Value, Is.Zero);
+            Assert.That(data.DataMemory.GetRef(index.Index).EntityLastAcked.Value, Is.Zero);
+        });
+        await RunTicksSync(server, client, 15);
+        Assert.That(data.LastReceivedAck, Is.GreaterThan(sent));
+    }
+    // Mono End
 }

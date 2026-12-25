@@ -47,7 +47,7 @@ internal sealed partial class PvsSystem : EntitySystem
     public const int DirtyBufferSize = 20;
 
     /// <summary>
-    /// How many ticks of sent entities to remember for each session.
+    /// Mono - Maximum number of sent ticks retained as a session's ACK history grows.
     /// </summary>
     /// <remarks>
     /// If a client acks a tick that isn't in the history the server can't tell what they received and resends every
@@ -55,6 +55,8 @@ internal sealed partial class PvsSystem : EntitySystem
     /// that can still be accepted.
     /// </remarks>
     public int SentHistorySize => Math.Max(ForceAckThreshold, DirtyBufferSize) + 1;
+
+    private const int MaxSentHistorySize = 1024; // Mono
 
     private static readonly TimeSpan FullStateRequestCooldown = TimeSpan.FromSeconds(1);
 
@@ -291,6 +293,7 @@ internal sealed partial class PvsSystem : EntitySystem
     {
         WaitSendTask();
         WaitLeaveTask();
+        WaitDeletionTask(); // Mono
         session.LastReceivedAck = _gameTiming.CurTick;
         session.RequestedFull = true;
         ClearSendHistory(session);
@@ -310,15 +313,20 @@ internal sealed partial class PvsSystem : EntitySystem
 
     private void OnForceAckChanged(int value)
     {
-        ForceAckThreshold = value;
+        // Mono Start
+        var oldSize = SentHistorySize;
+        ForceAckThreshold = Math.Clamp(value, 0, MaxSentHistorySize - 1);
+        if (SentHistorySize >= oldSize)
+            return;
 
         WaitSendTask();
         WaitLeaveTask();
-
         foreach (var session in PlayerData.Values)
         {
-            ResizeSendHistory(session);
+            if (session.PreviouslySent.Capacity > SentHistorySize)
+                ResizeSendHistory(session, SentHistorySize);
         }
+        // Mono End
     }
 
     private void SetPvs(bool value)
@@ -375,6 +383,14 @@ internal sealed partial class PvsSystem : EntitySystem
             return;
 
         var fromTick = session.FromTick;
+        // Mono Start
+        if (oldEntry.Value.Key > fromTick && session.PreviouslySent.Capacity < SentHistorySize)
+        {
+            ResizeSendHistory(session, Math.Min(session.PreviouslySent.Capacity * 2, SentHistorySize), oldEntry);
+            return;
+        }
+        // Mono End
+
         if (oldEntry.Value.Key <= fromTick || session.Overflow != null)
         {
             _entDataListPool.Return(oldEntry.Value.Value);
@@ -484,6 +500,7 @@ internal sealed partial class PvsSystem : EntitySystem
     {
         WaitSendTask();
         WaitLeaveTask();
+        WaitDeletionTask(); // Mono
 
         foreach (var session in _disconnected)
         {
@@ -493,6 +510,7 @@ internal sealed partial class PvsSystem : EntitySystem
                 FreeSessionDataMemory(pvsSession);
             }
         }
+        _disconnected.Clear(); // Mono
     }
 
     private WaitHandle? _sendTask;

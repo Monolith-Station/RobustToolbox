@@ -112,24 +112,31 @@ internal sealed partial class PvsSystem
     private void ProcessQueuedAck(PvsSession session)
     {
         var ackedTick = session.LastReceivedAck;
-        List<PvsIndex>? ackedEnts;
+        // Mono Start
+        if (ackedTick < _retiredBefore)
+            return;
+
+        List<PvsIndex>? ackedEnts = null;
+        List<PvsIndex>? release = null;
+        // Mono End
 
         if (session.Overflow != null && session.Overflow.Value.Tick <= ackedTick)
         {
             var (overflowTick, overflowEnts) = session.Overflow.Value;
             session.Overflow = null;
-            ackedEnts = overflowEnts;
+            DebugTools.Assert(!session.PreviouslySent.Values.Contains(overflowEnts)); // Mono
 
             // Even though the acked tick might be newer, we have no guarantee that the client received the cached tick,
             // so discard it unless they happen to be equal.
-            if (overflowTick != ackedTick)
-            {
+            // Mono Start
+            if (overflowTick == ackedTick)
+                ackedEnts = release = overflowEnts;
+            else
                 _entDataListPool.Return(overflowEnts);
-                DebugTools.Assert(!session.PreviouslySent.Values.Contains(overflowEnts));
-                return;
-            }
+            // Mono End
         }
-        else if (!session.PreviouslySent.TryGetValue(ackedTick, out ackedEnts))
+
+        if (ackedEnts == null && !session.PreviouslySent.TryGetValue(ackedTick, out ackedEnts)) // Mono
             return;
 
         foreach (ref var intPtr in CollectionsMarshal.AsSpan(ackedEnts))
@@ -139,6 +146,11 @@ internal sealed partial class PvsSystem
             DebugTools.Assert(data.LastSeen >= ackedTick); // LastSent may equal ackedTick if the packet was sent reliably.
             data.EntityLastAcked = ackedTick;
         }
+
+        // Mono Start
+        if (release != null)
+            _entDataListPool.Return(release);
+        // Mono End
 
         // The client acked a tick. If they requested a full state, this ack happened some time after that, so we can safely set this to false
         session.RequestedFull = false;

@@ -244,17 +244,10 @@ namespace Robust.Shared.ContentPack
 
             assembly.Position = 0;
 
-            Assembly gameAssembly;
-            if (_useLoadContext)
-            {
-                gameAssembly = _loadContext.LoadFromStream(assembly, symbols);
-            }
-            else
-            {
-                gameAssembly = Assembly.Load(assembly.CopyToArray(), symbols?.CopyToArray());
-            }
-
-            InitMod(gameAssembly);
+            // Mono Start
+            var context = _useLoadContext ? _loadContext : AssemblyLoadContext.Default;
+            InitMod(context.LoadFromStream(assembly, symbols));
+            // Mono End
         }
 
         public void LoadGameAssembly(string diskPath, bool skipVerify = false)

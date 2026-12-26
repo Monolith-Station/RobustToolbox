@@ -249,6 +249,11 @@ namespace Robust.Shared.Prototypes
 
         private EntitySpawnPlan? _spawnPlan;
 
+        // Mono Start
+        internal int CachedNetComponentCapacity =>
+            _spawnPlan is { } plan && plan.Source == Components ? plan.NetComponentCapacity : 0;
+        // Mono End
+
         /// <summary>
         /// Gets this prototype's <see cref="EntitySpawnPlan"/>.
         /// </summary>
@@ -362,6 +367,11 @@ namespace Robust.Shared.Prototypes
                     meta,
                     expected ? archetypeTo[i] : EntityManager.NoArchetype);
             }
+
+            // Mono Start
+            if (plan.NetComponentCapacity == 0)
+                plan.RecordNetComponentCount(meta.NetComponents.Count);
+            // Mono End
         }
 
         /// <summary>

@@ -928,25 +928,30 @@ namespace Robust.Shared.GameObjects
         }
 
         /// <summary>
-        ///     Allocates an entity and stores it but does not load components or do initialization.
+        /// Mono - Allocates and stores an entity without loading or initializing components.
         /// </summary>
         protected internal EntityUid AllocEntity(
             EntityPrototype? prototype,
             out MetaDataComponent metadata)
+            => AllocEntity(prototype, out metadata, 0);
+
+        // Mono Start
+        private EntityUid AllocEntity(EntityPrototype? prototype, out MetaDataComponent metadata, int netComponentCapacity)
         {
-            var entity = AllocEntity(out metadata);
+            var entity = AllocEntity(out metadata, netComponentCapacity);
             metadata._entityPrototype = prototype;
             Dirty(entity, metadata, metadata);
             return entity;
         }
+        // Mono End
 
         /// <inheritdoc cref="AllocEntity(Robust.Shared.Prototypes.EntityPrototype?,out Robust.Shared.GameObjects.MetaDataComponent)"/>
         internal EntityUid AllocEntity(EntityPrototype? prototype) => AllocEntity(prototype, out _);
 
         /// <summary>
-        ///     Allocates an entity and stores it but does not load components or do initialization.
+        /// Mono - Allocates and stores an entity with room for the expected networked components.
         /// </summary>
-        private EntityUid AllocEntity(out MetaDataComponent metadata)
+        private EntityUid AllocEntity(out MetaDataComponent metadata, int netComponentCapacity = 0)
         {
             ThreadCheck();
 
@@ -966,6 +971,11 @@ namespace Robust.Shared.GameObjects
 #pragma warning restore CS0618
                 EntityLastModifiedTick = _gameTiming.CurTick
             };
+
+            // Mono Start
+            if (netComponentCapacity > 0)
+                metadata.NetComponents.EnsureCapacity(netComponentCapacity);
+            // Mono End
 
             var netEntity = GenerateNetEntity();
             SetNetEntity(uid, netEntity, metadata);
@@ -1007,7 +1017,10 @@ namespace Robust.Shared.GameObjects
         /// </summary>
         private protected EntityUid CreateEntity(EntityPrototype prototype, out MetaDataComponent metadata, IEntityLoadContext? context = null)
         {
-            var entity = AllocEntity(prototype, out metadata);
+            // Mono Start
+            var capacity = context == null ? prototype.CachedNetComponentCapacity : 0;
+            var entity = AllocEntity(prototype, out metadata, capacity);
+            // Mono End
             try
             {
                 EntityPrototype.LoadEntity((entity, metadata), ComponentFactory, this, (SerializationManager) _serManager, context);

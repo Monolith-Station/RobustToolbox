@@ -1,3 +1,4 @@
+using System.Collections.Generic; // Mono
 using Robust.Shared.GameObjects;
 using Robust.Shared.Serialization;
 
@@ -29,6 +30,31 @@ internal sealed class EntitySpawnPlan
     public readonly ISerializationGenerated?[] Generated;
 
     public readonly bool[] NoNetSync;
+
+    // Mono Start
+    private static int[] NaturalCapacities { get; } = GetNaturalCapacities();
+    public int NetComponentCapacity { get; private set; }
+
+    private static int[] GetNaturalCapacities()
+    {
+        const int maxCachedCount = 128;
+        var capacities = new int[maxCachedCount + 1];
+        var components = new Dictionary<ushort, byte>();
+        for (ushort i = 0; i < capacities.Length - 1; i++)
+        {
+            components.Add(i, 0);
+            capacities[i + 1] = components.Capacity;
+        }
+
+        return capacities;
+    }
+
+    public void RecordNetComponentCount(int count)
+    {
+        if (count <= Registrations.Length + 2 && count < NaturalCapacities.Length)
+            NetComponentCapacity = NaturalCapacities[count];
+    }
+    // Mono End
 
     /// <summary>
     /// The archetype changes when spawning this prototype on a new entity.

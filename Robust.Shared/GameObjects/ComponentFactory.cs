@@ -309,6 +309,25 @@ namespace Robust.Shared.GameObjects
             return (IComponent) _typeFactory.CreateInstanceUnchecked(reg.Type);
         }
 
+        // Mono Start
+        internal IComponent GetComponentForSpawn(ComponentRegistration reg)
+        {
+            if (_typeFactory is not DynamicTypeFactory { DefaultDependencies: { } dependencies } factory)
+                return GetComponent(reg);
+
+            var mode = reg.SpawnInjection;
+            var component = (IComponent) factory.CreateInstanceUnchecked(reg.Type, inject: mode != ComponentRegistration.InjectionMode.Empty);
+            if (mode == ComponentRegistration.InjectionMode.Unknown)
+            {
+                reg.SpawnInjection = dependencies.HasEmptyInjector(reg.Type)
+                    ? ComponentRegistration.InjectionMode.Empty
+                    : ComponentRegistration.InjectionMode.Required;
+            }
+
+            return component;
+        }
+        // Mono End
+
         public IComponent GetComponent(string componentName, bool ignoreCase = false)
         {
             if (ignoreCase && _lowerCaseNames.TryGetValue(componentName, out var lowerCaseName))

@@ -54,6 +54,17 @@ public sealed class ComponentRegistration
 
     internal bool Dense;
 
+    // Mono Start
+    internal enum InjectionMode : byte
+    {
+        Unknown,
+        Required,
+        Empty,
+    }
+
+    internal InjectionMode SpawnInjection;
+    // Mono End
+
     // Internal for sandboxing.
     // Avoid content passing an instance of this to ComponentFactory to get any type they want instantiated.
     internal ComponentRegistration(string name, Type type, CompIdx idx, bool unsaved = false, bool dense = false)

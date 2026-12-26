@@ -154,11 +154,14 @@ internal sealed partial class PvsSystem
         {
             enumerateAll = fromTick == GameTick.Zero;
         }
-        else if (!_seenAllEnts.Contains(session))
+        // Mono Start
+        else if (fromTick == GameTick.Zero || !_seenAllEnts.Contains(session))
         {
+            pvsSession.ForceSendReliably = true;
             enumerateAll = true;
             fromTick = GameTick.Zero;
         }
+        // Mono End
 
         if (toTick.Value - fromTick.Value > DirtyBufferSize)
         {

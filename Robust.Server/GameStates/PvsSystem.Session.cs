@@ -40,6 +40,12 @@ internal sealed partial class PvsSystem
     {
         UpdateSession(session);
 
+        // Mono Start
+        session.ForceSendReliably = session.RequestedFull
+                                    || session.FromTick == GameTick.Zero
+                                    || _gameTiming.CurTick > session.LastReceivedAck + (uint) ForceAckThreshold;
+        // Mono End
+
         if (CullingEnabled && !session.DisableCulling)
             GetEntityStates(session);
         else
@@ -58,10 +64,6 @@ internal sealed partial class PvsSystem
             session.States,
             session.PlayerStates,
             session.Deletions);
-
-        session.ForceSendReliably = session.RequestedFull
-                                          || session.FromTick == GameTick.Zero
-                                          || _gameTiming.CurTick > session.LastReceivedAck + (uint) ForceAckThreshold;
 
         return state;
     }

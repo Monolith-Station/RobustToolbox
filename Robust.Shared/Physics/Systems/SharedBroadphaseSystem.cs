@@ -258,7 +258,7 @@ namespace Robust.Shared.Physics.Systems
         internal virtual HashSet<EntityUid>? FlushGridContacts() => null;
         internal virtual void RefilterGrid(EntityUid uid) { }
 
-        private struct GridFixtures(MapChunk chunk, FixturesComponent manager)
+        internal struct GridFixtures(MapChunk chunk, FixturesComponent manager)
         {
             private HashSet<string>.Enumerator _ids = chunk.Fixtures.GetEnumerator();
             private (string Id, Fixture Fixture)[]? _override = chunk.GridContacts;

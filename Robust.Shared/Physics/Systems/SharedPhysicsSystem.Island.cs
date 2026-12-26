@@ -680,6 +680,7 @@ public abstract partial class SharedPhysicsSystem
         _solveIslandsJob.Prediction = prediction;
 
         _parallel.ProcessNow(_solveIslandsJob, islands.Length);
+        SweepBodies(islands, solvedPositions, solvedAngles, linearVelocities, angularVelocities, sleepStatus, in data); // Mono
 
         // Update data sequentially
         for (var i = 0; i < islands.Length; i++)
@@ -689,7 +690,52 @@ public abstract partial class SharedPhysicsSystem
             UpdateBodies(in island, solvedPositions, solvedAngles, linearVelocities, angularVelocities);
             SleepBodies(in island, sleepStatus);
         }
+        CommitSweeps(); // Mono
     }
+
+    // Mono Start
+    internal virtual void SweepBodies(ReadOnlySpan<IslandData> islands, Vector2[] positions, float[] angles,
+        Vector2[] velocities, float[] angular, bool[] sleep, in SolverData data) { }
+
+    internal virtual void CommitSweeps() { }
+
+    private SolveIslandsJob _impactJob = new();
+
+    internal void SolveImpact(ref IslandData island, in SolverData data, float remaining)
+    {
+        var step = data with
+        {
+            FrameTime = data.FrameTime * remaining,
+            InvDt = data.InvDt / remaining,
+            DtRatio = 0,
+            WarmStarting = false,
+            MaxTranslation = data.MaxTranslation * remaining,
+            MaxRotation = data.MaxRotation * remaining,
+            SleepAllowed = false
+        };
+        var job = _impactJob;
+        job.EnsureCapacity(island.Bodies.Count);
+        for (var i = 0; i < island.Bodies.Count; i++)
+            island.Bodies[i].Comp1.IslandIndex[island.Index] = i;
+        try
+        {
+            SolveIsland(ref island, in step, false, job.SolvedPositions, job.SolvedAngles,
+                job.LinearVelocities, job.AngularVelocities, job.SleepStatus, impact: true);
+        }
+        finally
+        {
+            foreach (var body in island.Bodies)
+                body.Comp1.IslandIndex.Remove(island.Index);
+        }
+        foreach (var (joint, _) in island.BrokenJoints)
+            joint.Enabled = false;
+        RaiseJointBreaks(in island);
+    }
+
+    internal (Vector2 Delta, float Turn, Vector2 Velocity, float Angular) ImpactResult(int index) =>
+        (_impactJob.SolvedPositions[index], _impactJob.SolvedAngles[index],
+            _impactJob.LinearVelocities[index], _impactJob.AngularVelocities[index]);
+    // Mono End
 
     private sealed class SolveIslandsJob : IParallelRobustJob
     {
@@ -746,7 +792,8 @@ public abstract partial class SharedPhysicsSystem
         float[] solvedAngles,
         Vector2[] linearVelocities,
         float[] angularVelocities,
-        bool[] sleepStatus)
+        bool[] sleepStatus,
+        bool impact = false) // Mono
     {
         var bodyCount = island.Bodies.Count;
         var positions = ArrayPool<Vector2>.Shared.Rent(bodyCount);
@@ -775,7 +822,7 @@ public abstract partial class SharedPhysicsSystem
             var angularVelocity = body.AngularVelocity;
 
             // if the body cannot move, nothing to do here
-            if (body.BodyType == BodyType.Dynamic)
+            if (!impact && body.BodyType == BodyType.Dynamic) // Mono
             {
                 if (body.IgnoreGravity)
                 {
@@ -849,7 +896,10 @@ public abstract partial class SharedPhysicsSystem
         }
 
         // Store for warm starting.
-        StoreImpulses(in island, velocityConstraints);
+        // Mono Start
+        if (!impact)
+            StoreImpulses(in island, velocityConstraints);
+        // Mono End
 
         var maxVel = data.MaxTranslation / data.FrameTime;
         var maxVelSq = maxVel * maxVel;
@@ -1023,6 +1073,20 @@ public abstract partial class SharedPhysicsSystem
         }
     }
 
+    // Mono Start
+    private void RaiseJointBreaks(in IslandData island)
+    {
+        foreach (var (joint, error) in island.BrokenJoints)
+        {
+            var ev = new JointBreakEvent(joint, MathF.Sqrt(error));
+            RaiseLocalEvent(joint.BodyAUid, ref ev);
+            RaiseLocalEvent(joint.BodyBUid, ref ev);
+            RaiseLocalEvent(ref ev);
+            joint.Dirty();
+        }
+    }
+    // Mono End
+
     /// <summary>
     /// Updates the positions, rotations, and velocities of all of the solved bodies.
     /// Run sequentially to avoid threading issues.
@@ -1034,15 +1098,7 @@ public abstract partial class SharedPhysicsSystem
         Vector2[] linearVelocities,
         float[] angularVelocities)
     {
-        foreach (var (joint, error) in island.BrokenJoints)
-        {
-            var ev = new JointBreakEvent(joint, MathF.Sqrt(error));
-            RaiseLocalEvent(joint.BodyAUid, ref ev);
-            RaiseLocalEvent(joint.BodyBUid, ref ev);
-            RaiseLocalEvent(ref ev);
-            joint.Dirty();
-        }
-
+        RaiseJointBreaks(in island); // Mono
         var offset = island.Offset;
 
         for (var i = 0; i < island.Bodies.Count; i++)
@@ -1052,7 +1108,7 @@ public abstract partial class SharedPhysicsSystem
 
             // So technically we don't /need/ to skip static bodies here but it saves us having to check for deferred updates so we'll do it anyway.
             // Plus calcing worldpos can be costly so we skip that too which is nice.
-            if (body.BodyType == BodyType.Static) continue;
+            if (body.BodyType == BodyType.Static || body.Deleted || bodyEnt.Comp2.Deleted) continue; // Mono
 
             var uid = bodyEnt.Owner;
             var position = positions[offset + i];

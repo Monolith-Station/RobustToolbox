@@ -2,6 +2,7 @@
 using System.Numerics;
 using NUnit.Framework;
 using Robust.Server.Physics;
+using Robust.Shared;
 using Robust.Shared.GameObjects;
 using Robust.Shared.Map;
 using Robust.Shared.Maths;
@@ -120,8 +121,13 @@ public sealed class SweptCollisionTest : RobustIntegrationTest
             transform.SetWorldPosition(shot, new Vector2(2.5f, 0.5f));
             sweep.AfterSolve(1f / 60);
             var hit = transform.GetWorldPosition(shot);
+            if (rotate)
+            {
+                Assert.That(hit, Is.EqualTo(new Vector2(2.5f, 0.5f)));
+                return;
+            }
             Assert.That(hit.X, Is.InRange(0.35f, 0.4f));
-            Assert.That(hit.Y, rotate ? Is.EqualTo(0.5f).Within(0.001f) : Is.InRange(2.6f, 2.65f));
+            Assert.That(hit.Y, Is.InRange(2.6f, 2.65f));
         });
     }
 
@@ -148,6 +154,136 @@ public sealed class SweptCollisionTest : RobustIntegrationTest
             var hit = transform.GetWorldPosition(shot);
             Assert.That(hit.X, enabled ? Is.InRange(3.85f, 3.88f) : Is.EqualTo(6));
             Assert.That(hit.Y, Is.EqualTo(hit.X));
+        });
+    }
+
+    [Test]
+    public async Task ShotAfterHullImpact()
+    {
+        var server = StartServer(new ServerIntegrationOptions { Pool = false });
+        await server.WaitIdleAsync();
+        await server.WaitAssertion(() =>
+        {
+            const float dt = 1f / 60;
+            server.CfgMan.SetCVar(CVars.NetTickrate, 60);
+            var em = server.EntMan;
+            var maps = server.System<SharedMapSystem>();
+            var map = maps.CreateMap(out var id);
+            var transform = server.System<SharedTransformSystem>();
+            var physics = server.System<SharedPhysicsSystem>();
+            var ship = maps.CreateGridEntity(id);
+            var station = maps.CreateGridEntity(id);
+            maps.SetTile(ship, Vector2i.Zero, new Tile(1));
+            maps.SetTile(station, Vector2i.Zero, new Tile(1));
+            physics.SetBodyType(ship, BodyType.Dynamic);
+            physics.SetBodyType(station, BodyType.Static);
+            transform.SetLocalPosition(station, new Vector2(2, 0));
+            var target = Spawn(em, ship, new Vector2(0.5f), "armor", new PhysShapeCircle(0.12f), true);
+            physics.SetLinearVelocity(ship, new Vector2(300, 0));
+            var shot = Spawn(em, map, new Vector2(1.5f, -3), "shot", new PhysShapeCircle(0.05f), false);
+            physics.SetLinearVelocity(shot, new Vector2(0, 360));
+            var sweep = new Sweep(em);
+            sweep.BeforeSolve(dt);
+            physics.Update(dt);
+            sweep.AfterSolve(dt);
+            Assert.That(transform.GetWorldPosition(ship).X, Is.EqualTo(1).Within(0.02f));
+            var distance = Vector2.Distance(transform.GetWorldPosition(shot), transform.GetWorldPosition(target));
+            Assert.That(distance, Is.InRange(0.15f, 0.17f));
+            physics.Update(dt);
+            Assert.That(physics.GetTouchingContacts((target, em.GetComponent<FixturesComponent>(target))), Is.EqualTo(1));
+        });
+    }
+
+    [TestCase(false)]
+    [TestCase(true)]
+    public async Task ShotAtSleepingShipAfterRam(bool miss)
+    {
+        var server = StartServer(new ServerIntegrationOptions { Pool = false });
+        await server.WaitIdleAsync();
+        await server.WaitAssertion(() =>
+        {
+            const float dt = 1f / 60;
+            server.CfgMan.SetCVar(CVars.NetTickrate, 60);
+            var em = server.EntMan;
+            var maps = server.System<SharedMapSystem>();
+            var map = maps.CreateMap(out var id);
+            var transform = server.System<SharedTransformSystem>();
+            var physics = server.System<SharedPhysicsSystem>();
+            var ram = maps.CreateGridEntity(id);
+            var ship = maps.CreateGridEntity(id);
+            maps.SetTile(ram, Vector2i.Zero, new Tile(1));
+            maps.SetTile(ship, Vector2i.Zero, new Tile(1));
+            physics.SetBodyType(ship, BodyType.Dynamic);
+            physics.SetBodyType(ram, BodyType.Dynamic);
+            transform.SetLocalPosition(ship, new Vector2(2, 0));
+            var target = Spawn(em, ship, new Vector2(0.5f), "armor", new PhysShapeCircle(0.12f), true);
+            physics.SetAwake((ship, em.GetComponent<PhysicsComponent>(ship)), false);
+            physics.SetLinearVelocity(ram, new Vector2(360, 0));
+            var origin = new Vector2(miss ? 5 : 3.5f, -2.5f);
+            var shot = Spawn(em, map, origin, "shot", new PhysShapeCircle(0.05f), false);
+            physics.SetLinearVelocity(shot, new Vector2(0, 360));
+            var sweep = new Sweep(em);
+            sweep.BeforeSolve(dt);
+            physics.Update(dt);
+            var end = transform.GetWorldPosition(shot);
+            sweep.AfterSolve(dt);
+            Assert.That(transform.GetWorldPosition(ship).X, Is.EqualTo(4.5f).Within(0.02f));
+            if (miss)
+                Assert.That(transform.GetWorldPosition(shot), Is.EqualTo(end));
+            else
+                Assert.That(Vector2.Distance(transform.GetWorldPosition(shot), transform.GetWorldPosition(target)), Is.InRange(0.15f, 0.17f));
+        });
+    }
+
+    [TestCase(60, 210, 10, false)]
+    [TestCase(260, 80, -12, false)]
+    [TestCase(200, -150, 12, false)]
+    [TestCase(200, -150, 12, true)]
+    public async Task FastShotAgainstTurningShip(float initial, float final, float angular, bool miss)
+    {
+        var server = StartServer(new ServerIntegrationOptions { Pool = false });
+        await server.WaitIdleAsync();
+        await server.WaitAssertion(() =>
+        {
+            const float dt = 1f / 60;
+            server.CfgMan.SetCVar(CVars.NetTickrate, 60);
+            var em = server.EntMan;
+            var maps = server.System<SharedMapSystem>();
+            var map = maps.CreateMap(out var id);
+            var transform = server.System<SharedTransformSystem>();
+            var physics = server.System<SharedPhysicsSystem>();
+            var grid = maps.CreateGridEntity(id);
+            for (var i = 0; i < 18; i++)
+                maps.SetTile(grid, new Vector2i(i, 0), new Tile(1));
+            physics.SetBodyType(grid, BodyType.Dynamic);
+            physics.SetFixedRotation(grid, false);
+            var body = em.GetComponent<PhysicsComponent>(grid);
+            physics.SetLinearDamping(grid, body, 0);
+            physics.SetAngularDamping(grid, body, 0);
+            var obstacle = new Vector2(16.5f, 0.5f);
+            var target = Spawn(em, grid, obstacle, "armor", new PhysShapeCircle(0.12f), true);
+            var angle = new Angle(-angular * dt * 0.5);
+            transform.SetLocalRotation(grid, angle);
+            transform.SetLocalPosition(grid, body.LocalCenter - angle.RotateVec(body.LocalCenter));
+            physics.SetLinearVelocity(grid, new Vector2(initial, 0));
+            physics.ApplyForce(grid, new Vector2((final - initial) * body.Mass / dt, 0));
+            physics.SetAngularVelocity(grid, angular);
+            var origin = obstacle + new Vector2(final * dt * 0.5f + (miss ? 2 : 0), -3);
+            var shot = Spawn(em, map, origin, "shot", new PhysShapeCircle(0.05f), false);
+            physics.SetLinearVelocity(shot, new Vector2(0, 360));
+            var sweep = new Sweep(em);
+            sweep.BeforeSolve(dt);
+            physics.Update(dt);
+            Assert.That(body.LinearVelocity.X, Is.EqualTo(final).Within(0.01f));
+            Assert.That(transform.GetWorldRotation(grid).Reduced().Theta, Is.EqualTo(-angle.Theta).Within(0.001));
+            sweep.AfterSolve(dt);
+            var distance = Vector2.Distance(transform.GetWorldPosition(shot), transform.GetWorldPosition(target));
+            if (miss)
+                Assert.That(distance, Is.GreaterThan(1));
+            else
+                Assert.That(distance, Is.InRange(0.15f, 0.17f));
+            physics.Update(dt);
+            Assert.That(physics.GetTouchingContacts((target, em.GetComponent<FixturesComponent>(target))), Is.EqualTo(miss ? 0 : 1));
         });
     }
 

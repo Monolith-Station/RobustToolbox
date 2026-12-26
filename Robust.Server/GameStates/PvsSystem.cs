@@ -296,6 +296,7 @@ internal sealed partial class PvsSystem : EntitySystem
         WaitDeletionTask(); // Mono
         session.LastReceivedAck = _gameTiming.CurTick;
         session.RequestedFull = true;
+        session.LastEnteringSent = 0; // Mono
         ClearSendHistory(session);
         ClearPlayerPvsData(session);
     }
@@ -538,7 +539,12 @@ internal sealed partial class PvsSystem : EntitySystem
         Array.Resize(ref _sessions, players.Length);
         for (var i = 0; i < players.Length; i++)
         {
-            _sessions[i] = GetOrNewPvsSession(players[i]);
+            // Mono Start
+            var session = GetOrNewPvsSession(players[i]);
+            if (CullingEnabled && !session.DisableCulling && session.SentUnculled)
+                ForceFullState(session);
+            _sessions[i] = session;
+            // Mono End
         }
     }
 

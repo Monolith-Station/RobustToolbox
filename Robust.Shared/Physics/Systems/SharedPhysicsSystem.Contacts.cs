@@ -274,6 +274,16 @@ public abstract partial class SharedPhysicsSystem
         if (!ShouldCollideSlow(entA.Owner, entB.Owner, bodyA, bodyB, fixtureA, fixtureB, xformA, xformB))
             return;
 
+        // Mono Start
+        LinkPair(entA, entB, fixtureAId, fixtureBId, fixtureA, indexA, fixtureB, indexB, flags);
+    }
+
+    internal void LinkPair(Entity<PhysicsComponent, TransformComponent> entA, Entity<PhysicsComponent, TransformComponent> entB,
+        string fixtureAId, string fixtureBId, Fixture fixtureA, int indexA, Fixture fixtureB, int indexB, ContactFlags flags)
+    {
+        var bodyA = entA.Comp1;
+        var bodyB = entB.Comp1;
+        // Mono End
         // Call the factory.
         var contact = CreateContact((entA.Owner, entA.Comp1, entA.Comp2), (entB.Owner, entB.Comp1, entB.Comp2), fixtureAId, fixtureBId, fixtureA, indexA, fixtureB, indexB);
         contact.Flags = flags;

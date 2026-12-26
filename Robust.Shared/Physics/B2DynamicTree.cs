@@ -187,6 +187,8 @@ namespace Robust.Shared.Physics
             get => _root == Proxy.Free ? 0 : _nodes[_root].Height;
         }
 
+        internal Box2? RootBounds => _root == Proxy.Free ? null : _nodes[_root].Aabb; // Mono
+
         public int MaxBalance
         {
             [MethodImpl(MethodImplOptions.NoInlining)]

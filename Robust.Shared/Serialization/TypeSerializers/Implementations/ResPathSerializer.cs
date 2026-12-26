@@ -1,4 +1,5 @@
 ﻿using System;
+using System.IO; // Mono
 using System.Linq;
 using Robust.Shared.ContentPack;
 using Robust.Shared.GameObjects;
@@ -17,6 +18,36 @@ namespace Robust.Shared.Serialization.TypeSerializers.Implementations;
 public sealed partial class ResPathSerializer : ITypeSerializer<ResPath, ValueDataNode>, ITypeCopyCreator<ResPath>
 {
     [Dependency] private IResourceManager _resMan = default!;
+
+    // Mono Start
+    internal const string PackagedPathsFile = "server-resource-paths.txt";
+    private Lazy<string[]> _packagedPaths;
+
+    public ResPathSerializer()
+    {
+        _packagedPaths = new(LoadPackagedPaths);
+    }
+
+    private string[] LoadPackagedPaths()
+    {
+        if (!_resMan.TryContentFileRead("/" + PackagedPathsFile, out var stream))
+            return [];
+
+        using var reader = new StreamReader(stream);
+        return reader.ReadToEnd().Split('\n');
+    }
+
+    private bool IsPackagedPath(string path, bool directory)
+    {
+        var paths = _packagedPaths.Value;
+        var index = Array.BinarySearch(paths, path, StringComparer.Ordinal);
+        if (!directory)
+            return index >= 0;
+
+        var first = ~index;
+        return index < 0 && first < paths.Length && paths[first].StartsWith(path, StringComparison.Ordinal);
+    }
+    // Mono End
 
     public ValidationNode Validate(ISerializationManager serializationManager, ValueDataNode node,
         IDependencyCollection dependencies, ISerializationContext? context = null)
@@ -37,18 +68,14 @@ public sealed partial class ResPathSerializer : ITypeSerializer<ResPath, ValueDa
 
         try
         {
-            if (node.Value.EndsWith(ResPath.Separator))
-            {
-                if (_resMan.ContentGetDirectoryEntries(path).Any())
-                    return new ValidatedValueNode(node);
-
-                return new ErrorNode(node, $"Folder not found. ({path})");
-            }
-
-            if (_resMan.ContentFileExists(path))
+            // Mono Start
+            var directory = node.Value.EndsWith(ResPath.Separator);
+            var exists = directory ? _resMan.ContentGetDirectoryEntries(path).Any() : _resMan.ContentFileExists(path);
+            if (exists || serializationManager.IsServer && IsPackagedPath(path.CanonPath, directory))
                 return new ValidatedValueNode(node);
 
-            return new ErrorNode(node, $"File not found. ({path})");
+            return new ErrorNode(node, directory ? $"Folder not found. ({path})" : $"File not found. ({path})");
+            // Mono End
         }
         catch (Exception e)
         {

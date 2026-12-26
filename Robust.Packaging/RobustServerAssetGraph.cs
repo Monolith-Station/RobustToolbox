@@ -4,7 +4,7 @@ using Robust.Packaging.AssetProcessing.Passes;
 namespace Robust.Packaging;
 
 /// <summary>
-/// Standard asset graph for packaging server files. Extend by wiring things up to <see cref="InputCore"/>, <see cref="InputResources"/>, and <see cref="Output"/>.
+/// Mono - Standard asset graph for packaging server files. Extend by wiring things up to <see cref="InputCore"/>, <see cref="InputResources"/>, and <see cref="Output"/>.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -23,10 +23,12 @@ namespace Robust.Packaging;
 ///     NormalizeTextCore      -->    Output
 ///     PresetPassesCore       --2--> Output
 ///     InputResources         -->    PresetPassesResources
-///     PresetPassesResources  --1--> AudioMetadata
-///     PresetPassesResources  --2--> DropAudioFiles
-///     PresetPassesResources  --3--> NormalizeTextResources
-///     PresetPassesResources  --4--> PrefixResources
+///     PresetPassesResources  --1--> ResourcePaths
+///     PresetPassesResources  --2--> AudioMetadata
+///     PresetPassesResources  --3--> DropAudioFiles
+///     PresetPassesResources  --4--> NormalizeTextResources
+///     PresetPassesResources  --5--> PrefixResources
+///     ResourcePaths          -->    PrefixResources
 ///     AudioMetadata          -->    PrefixResources
 ///     NormalizeTextResources -->    PrefixResources
 ///     PrefixResources        -->    Output
@@ -119,6 +121,11 @@ public sealed class RobustServerAssetGraph
         PrefixResources = new AssetPassPrefix("Resources/") { Name = "RobustServerAssetGraphPrefixResources" };
 
         PresetPassesResources.AddDependency(InputResources);
+        // Mono Start
+        var resourcePaths = new AssetPassResourcePaths();
+        resourcePaths.AddDependency(PresetPassesResources).AddBefore(AudioMetadata);
+        PrefixResources.AddDependency(resourcePaths);
+        // Mono End
         AudioMetadata.AddDependency(PresetPassesResources).AddBefore(DropAudioFiles);
         DropAudioFiles.AddDependency(PresetPassesResources).AddBefore(NormalizeTextResources);
         NormalizeTextResources.AddDependency(PresetPassesResources).AddBefore(PrefixResources);
@@ -136,6 +143,7 @@ public sealed class RobustServerAssetGraph
             InputResources,
             PresetPassesResources,
             NormalizeTextResources,
+            resourcePaths, // Mono
             AudioMetadata,
             PrefixResources,
             DropAudioFiles

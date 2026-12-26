@@ -1,4 +1,5 @@
 using NUnit.Framework;
+using Robust.Shared.ContentPack; // Mono
 using Robust.Shared.GameObjects;
 using Robust.Shared.IoC;
 using Robust.Shared.Localization;
@@ -7,6 +8,7 @@ using Robust.Shared.Serialization.Manager;
 using Robust.Shared.Serialization.Manager.Attributes;
 using Robust.Shared.Upload;
 using Robust.Shared.Utility;
+using Robust.UnitTesting.Server; // Mono
 
 namespace Robust.UnitTesting.Shared.Upload;
 
@@ -142,6 +144,48 @@ internal sealed class PrototypeLoadManager_Test : OurRobustUnitTest
     }
 }
 
+// Mono Start
+[TestFixture]
+internal sealed class PackagedPrototypeUploadTest
+{
+    [Test]
+    public void ValidateStrippedResources()
+    {
+        using var root = new MemoryContentRoot();
+        root.AddOrUpdateFile(new ResPath("server-resource-paths.txt"),
+            "/Audio/test.ogg\n/Textures/icon.png\n/Textures/test.rsi/meta.json\n/Textures/test.rsi/valid.png");
+        var sim = RobustServerSimulation.NewSimulation()
+            .RegisterReflection(factory => factory.LoadAssemblies(typeof(PackagedPrototypeUploadTest).Assembly))
+            .AddRoot(resources => resources.AddRoot(ResPath.Root, root))
+            .RegisterPrototypes(factory => factory.RegisterKind(typeof(PrototypeUploadTestPrototype)))
+            .InitializeInstance();
+        var prototypes = sim.Resolve<IPrototypeManagerInternal>();
+
+        void Upload(string fields)
+        {
+            var changed = new Dictionary<Type, HashSet<string>>();
+            prototypes.LoadString($"- type: prototypeUploadTest\n  id: upload\n  {fields}", true, changed);
+            prototypes.ReloadPrototypesOrThrow(changed);
+        }
+
+        Upload("path: /Audio/test.ogg");
+        Upload("path: /Textures/");
+        Upload("path: test.rsi");
+        Upload("sprite: icon.png");
+        Upload("sprite: {sprite: test.rsi, state: valid}");
+        Assert.That(sim.Resolve<IResourceManager>().ContentFileExists("/Audio/test.ogg"), Is.False);
+        Assert.Throws<PrototypeLoadException>(() => Upload("path: /Audio/Test.ogg"));
+        Assert.Throws<PrototypeLoadException>(() => Upload("path: ''"));
+        Assert.Throws<PrototypeLoadException>(() => Upload("path: /Texture/"));
+        Assert.Throws<PrototypeLoadException>(() => Upload("path: missing.rsi"));
+        Assert.Throws<PrototypeLoadException>(() => Upload("sprite: {sprite: test.rsi, state: missing}"));
+        Assert.Throws<PrototypeLoadException>(() => Upload("sprite: {sprite: test.rsi, state: /Textures/icon}"));
+        root.AddOrUpdateFile(new ResPath("Uploaded/test.ogg"), "");
+        Upload("path: /Uploaded/test.ogg");
+    }
+}
+// Mono End
+
 [Prototype]
 internal sealed partial class PrototypeUploadTestPrototype : IPrototype
 {
@@ -153,6 +197,11 @@ internal sealed partial class PrototypeUploadTestPrototype : IPrototype
 
     [DataField]
     public ResPath? Path { get; private set; }
+
+    // Mono Start
+    [DataField]
+    public SpriteSpecifier? Sprite { get; private set; }
+    // Mono End
 }
 
 internal sealed partial class UploadTestTargetComponent : Component

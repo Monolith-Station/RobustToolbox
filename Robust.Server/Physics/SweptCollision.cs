@@ -4,6 +4,7 @@
 using System;
 using System.Collections.Generic;
 using System.Numerics;
+using Robust.Server.GameObjects;
 using Robust.Shared.GameObjects;
 using Robust.Shared.Map;
 using Robust.Shared.Map.Components;
@@ -25,8 +26,8 @@ public abstract class SweptCollision<T> where T : Component
     private string _fixtureId;
     private Cast _cast;
     private List<Body> _bodies = new();
-    private List<(EntityUid Uid, MapGridComponent Grid, TransformComponent Xform, Pose Start)> _grids = new();
-    private Dictionary<EntityUid, (Pose Before, Pose After)> _motion = new();
+    private List<(EntityUid Uid, MapGridComponent Grid, TransformComponent Xform, Pose Start, PhysicsComponent Physics)> _grids = new();
+    private Dictionary<EntityUid, (HullMotion Path, Pose After)> _motion = new();
     private Dictionary<MapId, float> _gridDrift = new();
     private Dictionary<EntityUid, (TransformComponent Xform, MapCoordinates Start)> _hard = new();
     private Dictionary<MapId, float> _bodyDrift = new();
@@ -87,33 +88,28 @@ public abstract class SweptCollision<T> where T : Component
         while (grids.MoveNext(out var uid, out var grid, out var physics, out var xform))
         {
             if (physics.Awake && _gridDrift.ContainsKey(xform.MapID))
-                _grids.Add((uid, grid, xform, _physics.GetPhysicsTransform(uid, xform)));
+                _grids.Add((uid, grid, xform, _physics.GetPhysicsTransform(uid, xform), physics));
         }
     }
 
     public void AfterSolve(float stepTime)
     {
-        foreach (var (uid, grid, xform, before) in _grids)
+        foreach (var (uid, grid, xform, before, physics) in _grids)
         {
-            if (grid.Deleted || xform.Deleted)
+            if (grid.Deleted || xform.Deleted || physics.Deleted)
                 continue;
 
             var after = _physics.GetPhysicsTransform(uid, xform);
-            var drift = Vector2.Distance(before.Position, after.Position);
-            var rotation = new Vector2(after.Quaternion2D.C - before.Quaternion2D.C, after.Quaternion2D.S - before.Quaternion2D.S);
-            if (rotation != Vector2.Zero)
+            if (_physics is not PhysicsSystem server || !server.TryGetSweep(uid, before, after, out var path))
             {
-                var bounds = grid.LocalAABB;
-                var radius = Vector2.Max(Vector2.Abs(bounds.BottomLeft), Vector2.Abs(bounds.TopRight)).Length();
-                drift += radius * rotation.Length();
+                var turn = MathF.IEEERemainder(after.Quaternion2D.Angle - before.Quaternion2D.Angle, MathF.Tau);
+                path = new HullMotion(before, physics.LocalCenter, after.Position - before.Position, turn, grid.LocalAABB);
             }
-
-            if (drift == 0)
+            if (path.Reach == 0)
                 continue;
-
-            _motion.Add(uid, (before, after));
-            if (drift > _gridDrift.GetValueOrDefault(xform.MapID))
-                _gridDrift[xform.MapID] = drift;
+            _motion.Add(uid, (path, after));
+            if (path.Reach > _gridDrift.GetValueOrDefault(xform.MapID))
+                _gridDrift[xform.MapID] = path.Reach;
         }
 
         foreach (var (xform, start) in _hard.Values)
@@ -198,7 +194,11 @@ public abstract class SweptCollision<T> where T : Component
         if (!cast.Launch && _hard.TryGetValue(other.Entity, out var moving) && moving.Start.MapId == body.Start.MapId)
             origin += target.Position - moving.Start.Position;
         else if (other.Xform.GridUid is { } grid && _motion.TryGetValue(grid, out var motion))
-            origin = Pose.Mul(motion.After, Pose.MulT(motion.Before, origin));
+        {
+            if (motion.Path.Turn != 0 || motion.Path.Stop < 1)
+                return VisitMovingGrid(other, target, motion.Path, motion.After);
+            origin += motion.Path.Travel;
+        }
 
         var delta = cast.End - origin;
         cast.Pose.Position = origin;
@@ -215,6 +215,37 @@ public abstract class SweptCollision<T> where T : Component
         cast.Earliest = enter;
         var inset = MathF.Min((exit - enter) * 0.5f, PhysicsConstants.LinearSlop / delta.Length());
         cast.Position = origin + delta * (enter + inset);
+        return true;
+    }
+
+    private bool VisitMovingGrid(FixtureProxy other, Pose target, in HullMotion path, Pose after)
+    {
+        ref var cast = ref _cast;
+        ref var body = ref cast.Body;
+        var start = body.Start.Position;
+        var segments = path.RelativeSegments(start, cast.End - start);
+        var origin = Pose.Mul(after, Pose.MulT(path.Start, start));
+        var from = 0f;
+        for (var i = 1; from < cast.Earliest; i++)
+        {
+            var t = i > segments ? 1f : path.Stop * (i / (float) segments);
+            var end = i < segments ? Pose.Mul(after, Pose.MulT(path.At(t), Vector2.Lerp(start, cast.End, t))) : Vector2.Lerp(start, cast.End, t);
+            var delta = end - origin;
+            cast.Pose.Position = origin;
+            var limit = (cast.Earliest - from) / (t - from);
+            if (SweepGeometry.TrySweep(body.Fixture.Shape, cast.Pose, other.Fixture.Shape, target, delta, limit, out var enter, out var exit) &&
+                enter > 0 && enter < limit)
+            {
+                if (ShouldPassThrough(body.Entity, other.Entity))
+                    return true;
+                cast.Earliest = from + enter * (t - from);
+                var inset = MathF.Min((exit - enter) * 0.5f, PhysicsConstants.LinearSlop / delta.Length());
+                cast.Position = origin + delta * (enter + inset);
+                return true;
+            }
+            origin = end;
+            from = t;
+        }
         return true;
     }
 }

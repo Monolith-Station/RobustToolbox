@@ -680,6 +680,7 @@ public abstract partial class SharedPhysicsSystem
         _solveIslandsJob.Prediction = prediction;
 
         _parallel.ProcessNow(_solveIslandsJob, islands.Length);
+        SweepBodies(islands, solvedPositions, solvedAngles, linearVelocities, sleepStatus, in data); // Mono
 
         // Update data sequentially
         for (var i = 0; i < islands.Length; i++)
@@ -689,7 +690,15 @@ public abstract partial class SharedPhysicsSystem
             UpdateBodies(in island, solvedPositions, solvedAngles, linearVelocities, angularVelocities);
             SleepBodies(in island, sleepStatus);
         }
+        CommitSweeps(); // Mono
     }
+
+    // Mono Start
+    internal virtual void SweepBodies(ReadOnlySpan<IslandData> islands, Vector2[] positions, float[] angles,
+        Vector2[] velocities, bool[] sleep, in SolverData data) { }
+
+    internal virtual void CommitSweeps() { }
+    // Mono End
 
     private sealed class SolveIslandsJob : IParallelRobustJob
     {

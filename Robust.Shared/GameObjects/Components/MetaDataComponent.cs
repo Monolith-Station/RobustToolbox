@@ -1,5 +1,4 @@
 using System;
-using System.Collections.Generic;
 using System.Runtime.InteropServices;
 using Robust.Shared.GameStates;
 using Robust.Shared.Maths;
@@ -66,10 +65,10 @@ namespace Robust.Shared.GameObjects
         internal EntityPrototype? _entityPrototype;
 
         /// <summary>
-        /// The components attached to the entity that are currently networked.
+        /// Mono - The components attached to the entity that are currently networked.
         /// </summary>
         [ViewVariables]
-        internal readonly Dictionary<ushort, IComponent> NetComponents = new();
+        internal NetComponentTable NetComponents { get; } = new();
 
         /// <summary>
         /// Network identifier for this entity.

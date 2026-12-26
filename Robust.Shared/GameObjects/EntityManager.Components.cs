@@ -2029,10 +2029,16 @@ namespace Robust.Shared.GameObjects
 
     public readonly struct NetComponentEnumerable
     {
-        private readonly Dictionary<ushort, IComponent> _dictionary;
+        // Mono Start
+        private NetComponentTable? Table { get; }
+        private Dictionary<ushort, IComponent>? Dictionary { get; }
 
-        public NetComponentEnumerable(Dictionary<ushort, IComponent> dictionary) => _dictionary = dictionary;
-        public NetComponentEnumerator GetEnumerator() => new(_dictionary);
+        internal NetComponentEnumerable(NetComponentTable table) => Table = table;
+        public NetComponentEnumerable(Dictionary<ushort, IComponent> dictionary) => Dictionary = dictionary;
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public NetComponentEnumerator GetEnumerator() => Table != null ? new(Table) : new(Dictionary!);
+        // Mono End
     }
 
     public struct NetComponentEnumerator
@@ -2043,16 +2049,25 @@ namespace Robust.Shared.GameObjects
         public NetComponentEnumerator(Dictionary<ushort, IComponent> dictionary) =>
             _dictEnum = dictionary.GetEnumerator();
 
-        public bool MoveNext() => _dictEnum.MoveNext();
+        // Mono Start
+        private NetComponentTable.Enumerator _tableEnum;
+        private bool _useTable;
+
+        internal NetComponentEnumerator(NetComponentTable table)
+        {
+            _tableEnum = table.GetEnumerator();
+            _useTable = true;
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public bool MoveNext() => _useTable ? _tableEnum.MoveNext() : _dictEnum.MoveNext();
 
         public (ushort netId, IComponent component) Current
         {
-            get
-            {
-                var val = _dictEnum.Current;
-                return (val.Key, val.Value);
-            }
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            get => _useTable ? _tableEnum.Current : (_dictEnum.Current.Key, _dictEnum.Current.Value);
         }
+        // Mono End
     }
 
     /// <summary>

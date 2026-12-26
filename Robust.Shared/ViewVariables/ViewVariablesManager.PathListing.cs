@@ -2,6 +2,7 @@ using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.Linq;
+using Robust.Shared.GameObjects; // Mono
 using Robust.Shared.Reflection;
 
 namespace Robust.Shared.ViewVariables;
@@ -122,6 +123,12 @@ internal abstract partial class ViewVariablesManager
         switch (obj)
         {
             // Handle dictionaries and lists specially, for indexing purposes...
+            // Mono Start
+            case NetComponentTable components:
+                foreach (var (id, _) in components)
+                    paths.Add($"{name}[{id}]");
+                break;
+            // Mono End
             case IDictionary dict:
             {
                 var keyType = typeof(void);

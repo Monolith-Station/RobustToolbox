@@ -1000,7 +1000,7 @@ public sealed partial class EntityDeserializer :
         if (entData.Components == null)
             return;
 
-        foreach (var component in metadata.NetComponents.Values)
+        foreach (var (_, component) in metadata.NetComponents) // Mono
         {
             var compName = _factory.GetComponentName(component.GetType());
 

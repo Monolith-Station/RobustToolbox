@@ -168,6 +168,8 @@ namespace Robust.Shared.IoC
         [Dependency] private IDependencyCollection _dependencies = default!;
         [Dependency] private IModLoader _modLoader = default!;
 
+        internal DependencyCollection? DefaultDependencies => _dependencies as DependencyCollection; // Mono
+
         /// <inheritdoc />
         public object CreateInstance(Type type, bool oneOff = false, bool inject = true)
         {

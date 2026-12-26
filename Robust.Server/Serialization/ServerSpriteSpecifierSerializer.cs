@@ -27,10 +27,13 @@ public sealed class ServerSpriteSpecifierSerializer : SpriteSpecifierSerializer
             return new ErrorNode(node, "sprite node does not end in .rsi");
         }
 
-        if (!node.TryGet("state", out var stateNode) || stateNode is not ValueDataNode valueStateNode)
+        // Mono Start
+        if (!node.TryGet("state", out var stateNode) || stateNode is not ValueDataNode valueStateNode ||
+            !ResPath.IsValidFilename(valueStateNode.Value))
         {
             return new ErrorNode(node, "Sprite specifier has missing/invalid state node");
         }
+        // Mono End
 
         var path = serializationManager.ValidateNode<ResPath>(
             new ValueDataNode($"{TextureRoot / valuePathNode.Value}"), context);

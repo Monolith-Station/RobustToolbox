@@ -355,7 +355,11 @@ namespace Robust.Shared.Prototypes
                     continue;
                 }
 
-                var component = factory.GetComponent(reg);
+                // Mono Start
+                var component = factory is ComponentFactory componentFactory
+                    ? componentFactory.GetComponentForSpawn(reg)
+                    : factory.GetComponent(reg);
+                // Mono End
 #pragma warning disable CS0618 // Type or member is obsolete
                 component.Owner = entity;
 #pragma warning restore CS0618

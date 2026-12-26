@@ -629,6 +629,16 @@ namespace Robust.Shared.IoC
             @delegate?.Invoke(obj, services!);
         }
 
+        // Mono Start
+        internal bool HasEmptyInjector(Type type)
+        {
+            using var _ = _injectorCacheLock.ReadGuard();
+            return _injectorCache.TryGetValue(type, out var injector)
+                && injector is { HasDependencies: false, Delegate: null }
+                && !type.IsAssignableTo(typeof(System.Runtime.InteropServices.IDynamicInterfaceCastable));
+        }
+        // Mono End
+
         private object ResolveForInjection(Type owningType, Type fieldType, FrozenDictionary<Type, object> services)
         {
             // Not using Resolve<T>() because we're literally building it right now.

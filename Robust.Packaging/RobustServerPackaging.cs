@@ -4,9 +4,9 @@ namespace Robust.Packaging;
 
 public sealed class RobustServerPackaging
 {
+    // Mono
     public static IReadOnlySet<string> ServerIgnoresResources { get; } = new HashSet<string>
     {
-        "Textures",
         "Fonts",
         "EngineFonts",
         "Shaders",

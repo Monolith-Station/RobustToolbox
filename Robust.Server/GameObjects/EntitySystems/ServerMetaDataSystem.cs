@@ -42,7 +42,7 @@ public sealed class ServerMetaDataSystem : MetaDataSystem
         if (obj.Terminating || !removed.NetSyncEnabled || (!removed.SessionSpecific && !removed.SendOnlyToOwner))
             return;
 
-        foreach (var comp in obj.Meta.NetComponents.Values)
+        foreach (var (_, comp) in obj.Meta.NetComponents) // Mono
         {
             if (comp.LifeStage >= ComponentLifeStage.Removing)
                 continue;

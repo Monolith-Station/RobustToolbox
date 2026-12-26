@@ -9,7 +9,7 @@ namespace Robust.Shared.Serialization.Manager
 
         internal object GetOrCreateCustomTypeSerializer(Type type)
         {
-            return _customTypeSerializers.GetOrAdd(type, CreateSerializer);
+            return _customTypeSerializers.GetOrAdd(type, static (key, manager) => manager.CreateSerializer(key), this); // Mono
         }
 
         internal T GetOrCreateCustomTypeSerializer<T>()

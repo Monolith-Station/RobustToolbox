@@ -2,6 +2,7 @@
 using NUnit.Framework;
 using Robust.Shared.GameObjects;
 using Robust.Shared.GameStates;
+using Robust.Shared.IoC;
 using Robust.Shared.Prototypes;
 using Robust.Shared.Serialization.Manager.Attributes;
 using Robust.Shared.Timing;
@@ -31,6 +32,31 @@ internal sealed class EntitySpawnPlanTest
                     value: 42
                 """))
             .InitializeInstance();
+    }
+
+    [Test]
+    public void WarmSpawnsConstructAndInjectBeforeAdd()
+    {
+        var sim = CreateSimulation();
+        var entities = sim.Resolve<IEntityManager>();
+        var factory = sim.Resolve<IComponentFactory>();
+        var prototype = sim.Resolve<IPrototypeManager>().Index<EntityPrototype>(Prototype);
+        prototype.Components.Add("SpawnPlanExtra", new(new SpawnPlanExtraComponent()));
+        var clocks = new List<IGameTiming>();
+        entities.ComponentAdded += args =>
+        {
+            if (args.BaseArgs.Component is SpawnPlanExtraComponent extra)
+                clocks.Add(extra.Timing);
+        };
+
+        var first = entities.CreateEntityUninitialized(Prototype);
+        entities.GetComponent<SpawnPlanMarkerComponent>(first).RuntimeValues.Add(1);
+        var second = entities.CreateEntityUninitialized(Prototype);
+        var timing = sim.Resolve<IGameTiming>();
+        Assert.That(clocks, Is.EqualTo(new[] { timing, timing }));
+        Assert.That(entities.GetComponent<SpawnPlanMarkerComponent>(second).RuntimeValues, Is.Empty);
+        Assert.That(factory.GetRegistration("SpawnPlanMarker").SpawnInjection, Is.EqualTo(ComponentRegistration.InjectionMode.Empty));
+        Assert.That(factory.GetRegistration("SpawnPlanExtra").SpawnInjection, Is.EqualTo(ComponentRegistration.InjectionMode.Required));
     }
 
     [Test]
@@ -125,8 +151,12 @@ internal sealed class EntitySpawnPlanTest
 internal sealed partial class SpawnPlanMarkerComponent : Component
 {
     [DataField] public int Value;
+    public List<int> RuntimeValues = [];
 }
 
 [NetworkedComponent]
-internal sealed partial class SpawnPlanExtraComponent : Component;
+internal sealed partial class SpawnPlanExtraComponent : Component
+{
+    [Dependency] public IGameTiming Timing = default!;
+}
 // Mono End

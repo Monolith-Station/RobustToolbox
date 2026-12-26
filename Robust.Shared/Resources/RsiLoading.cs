@@ -297,7 +297,7 @@ internal static class RsiLoading
         StateJsonMetadata[] States,
         RsiJsonLoad? Load,
         bool MetaAtlas = true,
-        bool Rsic = true);
+        bool Rsic = false); // Mono
 
     [UsedImplicitly]
     private sealed record StateJsonMetadata(string Name, int? Directions, float[][]? Delays);

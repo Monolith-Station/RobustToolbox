@@ -405,6 +405,13 @@ public abstract partial class ChunkEntitySystem : EntitySystem
                 // incoming authoritative chunk state can own it.
                 RemoveChunk(oldChunk);
             }
+            // Mono Start
+            else if (_net.IsServer)
+            {
+                throw new InvalidOperationException(
+                    $"Chunk {comp.Chunk} on {ToPrettyString(comp.Root)} already has {ToPrettyString(oldChunk.Owner)} attached while adding {ToPrettyString(uid)}.");
+            }
+            // Mono End
             else
             {
                 DebugTools.Assert($"Duplicate chunk entity for root {ToPrettyString(comp.Root)} and chunk {comp.Chunk}.");

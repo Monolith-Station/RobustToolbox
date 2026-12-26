@@ -11,7 +11,6 @@ using Robust.Shared.Map;
 using Robust.Shared.Map.Events;
 using Robust.Shared.Maths;
 using Robust.Shared.Prototypes;
-using Robust.Shared.Utility;
 using Robust.UnitTesting.Server;
 
 namespace Robust.UnitTesting.Server.GameStates;
@@ -81,7 +80,7 @@ public sealed partial class ChunkEntitySystemTest
         var entMan = sim.Resolve<IEntityManager>();
         var chunks = entMan.System<ChunkEntitySystem>();
 
-        chunks.GetOrCreateChunk(root, Vector2i.Zero);
+        var first = chunks.GetOrCreateChunk(root, Vector2i.Zero); // Mono
 
         // There can only be one payload entity per root/chunk pair.
         var second = entMan.Spawn();
@@ -91,8 +90,40 @@ public sealed partial class ChunkEntitySystemTest
             Chunk = Vector2i.Zero,
         };
 
-        Assert.Throws<DebugAssertException>(() => entMan.AddComponent(second, comp));
+        // Mono Start
+        Assert.Throws<InvalidOperationException>(() => entMan.AddComponent(second, comp));
+
+        var container = entMan.GetComponent<ChunkContainerComponent>(root);
+        var meta = entMan.GetComponent<MetaDataComponent>(second);
+        var location = new PvsChunkLocation(root, Vector2i.Zero);
+        var pvs = GetPvsChunks(entMan.System<PvsSystem>());
+        Assert.Multiple(() =>
+        {
+            Assert.That(chunks.TryGetChunk(root, Vector2i.Zero, out var current), Is.True);
+            Assert.That(current?.Owner, Is.EqualTo(first.Owner));
+            Assert.That(container.ChunkEntities, Is.EquivalentTo(new[] { first.Owner }));
+            Assert.That(meta.Flags.HasFlag(MetaDataFlags.ChunkEntity), Is.False);
+            Assert.That(pvs[location].AttachedChunkEntity, Is.EqualTo(first.Owner));
+        });
+        // Mono End
     }
+
+    // Mono Start
+    [Test]
+    public void PvsRejectsDuplicateChunkAddedEvent()
+    {
+        var (sim, root) = SimulationWithGrid();
+        var entMan = sim.Resolve<IEntityManager>();
+        var first = entMan.System<ChunkEntitySystem>().GetOrCreateChunk(root, Vector2i.Zero);
+        var ev = new ChunkEntityAddedEvent(entMan.Spawn(), root, Vector2i.Zero);
+
+        Assert.Throws<InvalidOperationException>(() => entMan.EventBus.RaiseEvent(EventSource.Local, ref ev));
+
+        var location = new PvsChunkLocation(root, Vector2i.Zero);
+        var pvs = GetPvsChunks(entMan.System<PvsSystem>());
+        Assert.That(pvs[location].AttachedChunkEntity, Is.EqualTo(first.Owner));
+    }
+    // Mono End
 
     /// <summary>
     /// Ensures chunk enumeration returns existing chunk entities inside the requested local range only.

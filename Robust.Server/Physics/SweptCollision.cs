@@ -105,11 +105,19 @@ public abstract class SweptCollision<T> where T : Component
                 var turn = MathF.IEEERemainder(after.Quaternion2D.Angle - before.Quaternion2D.Angle, MathF.Tau);
                 path = new HullMotion(before, physics.LocalCenter, after.Position - before.Position, turn, grid.LocalAABB);
             }
-            if (path.Reach == 0)
-                continue;
-            _motion.Add(uid, (path, after));
-            if (path.Reach > _gridDrift.GetValueOrDefault(xform.MapID))
-                _gridDrift[xform.MapID] = path.Reach;
+            TrackGrid(uid, xform.MapID, path, after);
+        }
+
+        if (_bodies.Count > 0 && _physics is PhysicsSystem system)
+        {
+            foreach (var uid in system.ImpactedGrids)
+            {
+                if (_motion.ContainsKey(uid) || !_entities.TryGetComponent(uid, out TransformComponent? xform) || !_gridDrift.ContainsKey(xform.MapID))
+                    continue;
+                var after = _physics.GetPhysicsTransform(uid, xform);
+                if (system.TryGetSweep(uid, null, after, out var path))
+                    TrackGrid(uid, xform.MapID, path, after);
+            }
         }
 
         foreach (var (xform, start) in _hard.Values)
@@ -133,6 +141,21 @@ public abstract class SweptCollision<T> where T : Component
             if (position != pose.Position)
                 _transform.SetWorldPosition((body.Entity.Owner, body.Xform), position);
         }
+    }
+
+    private void TrackGrid(EntityUid uid, MapId map, in HullMotion path, Pose after)
+    {
+        var drift = path.Reach;
+        if (path.History is { } history)
+        {
+            foreach (var part in history)
+                drift += part.Reach * ((part.Stop - part.From) / (1 - part.From));
+        }
+        if (drift == 0)
+            return;
+        _motion.Add(uid, (path, after));
+        if (drift > _gridDrift.GetValueOrDefault(map))
+            _gridDrift[map] = drift;
     }
 
     private record struct Body(Entity<T> Entity, TransformComponent Xform, Fixture Fixture, MapCoordinates Start);
@@ -195,8 +218,16 @@ public abstract class SweptCollision<T> where T : Component
             origin += target.Position - moving.Start.Position;
         else if (other.Xform.GridUid is { } grid && _motion.TryGetValue(grid, out var motion))
         {
-            if (motion.Path.Turn != 0 || motion.Path.Stop < 1)
-                return VisitMovingGrid(other, target, motion.Path, motion.After);
+            if (motion.Path.Turn != 0 || motion.Path.History != null)
+            {
+                for (var i = 0; i < motion.Path.Parts; i++)
+                {
+                    var part = motion.Path.Part(i);
+                    if (part.From >= cast.Earliest || VisitMovingGrid(other, target, in part, motion.After))
+                        break;
+                }
+                return true;
+            }
             origin += motion.Path.Travel;
         }
 
@@ -224,12 +255,12 @@ public abstract class SweptCollision<T> where T : Component
         ref var body = ref cast.Body;
         var start = body.Start.Position;
         var segments = path.RelativeSegments(start, cast.End - start);
-        var origin = Pose.Mul(after, Pose.MulT(path.Start, start));
-        var from = 0f;
-        for (var i = 1; from < cast.Earliest; i++)
+        var from = path.From;
+        var origin = Pose.Mul(after, Pose.MulT(path.Start, Vector2.Lerp(start, cast.End, from)));
+        for (var i = 1; from < cast.Earliest && i <= segments; i++)
         {
-            var t = i > segments ? 1f : path.Stop * (i / (float) segments);
-            var end = i < segments ? Pose.Mul(after, Pose.MulT(path.At(t), Vector2.Lerp(start, cast.End, t))) : Vector2.Lerp(start, cast.End, t);
+            var t = i == segments ? path.Stop : path.From + (path.Stop - path.From) * (i / (float) segments);
+            var end = t == 1 ? cast.End : Pose.Mul(after, Pose.MulT(path.At(t), Vector2.Lerp(start, cast.End, t)));
             var delta = end - origin;
             cast.Pose.Position = origin;
             var limit = (cast.Earliest - from) / (t - from);
@@ -246,7 +277,7 @@ public abstract class SweptCollision<T> where T : Component
             origin = end;
             from = t;
         }
-        return true;
+        return false;
     }
 }
 // Mono End

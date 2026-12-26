@@ -194,6 +194,47 @@ public sealed class SweptCollisionTest : RobustIntegrationTest
         });
     }
 
+    [TestCase(false)]
+    [TestCase(true)]
+    public async Task ShotAtSleepingShipAfterRam(bool miss)
+    {
+        var server = StartServer(new ServerIntegrationOptions { Pool = false });
+        await server.WaitIdleAsync();
+        await server.WaitAssertion(() =>
+        {
+            const float dt = 1f / 60;
+            server.CfgMan.SetCVar(CVars.NetTickrate, 60);
+            var em = server.EntMan;
+            var maps = server.System<SharedMapSystem>();
+            var map = maps.CreateMap(out var id);
+            var transform = server.System<SharedTransformSystem>();
+            var physics = server.System<SharedPhysicsSystem>();
+            var ram = maps.CreateGridEntity(id);
+            var ship = maps.CreateGridEntity(id);
+            maps.SetTile(ram, Vector2i.Zero, new Tile(1));
+            maps.SetTile(ship, Vector2i.Zero, new Tile(1));
+            physics.SetBodyType(ship, BodyType.Dynamic);
+            physics.SetBodyType(ram, BodyType.Dynamic);
+            transform.SetLocalPosition(ship, new Vector2(2, 0));
+            var target = Spawn(em, ship, new Vector2(0.5f), "armor", new PhysShapeCircle(0.12f), true);
+            physics.SetAwake((ship, em.GetComponent<PhysicsComponent>(ship)), false);
+            physics.SetLinearVelocity(ram, new Vector2(360, 0));
+            var origin = new Vector2(miss ? 5 : 3.5f, -2.5f);
+            var shot = Spawn(em, map, origin, "shot", new PhysShapeCircle(0.05f), false);
+            physics.SetLinearVelocity(shot, new Vector2(0, 360));
+            var sweep = new Sweep(em);
+            sweep.BeforeSolve(dt);
+            physics.Update(dt);
+            var end = transform.GetWorldPosition(shot);
+            sweep.AfterSolve(dt);
+            Assert.That(transform.GetWorldPosition(ship).X, Is.EqualTo(4.5f).Within(0.02f));
+            if (miss)
+                Assert.That(transform.GetWorldPosition(shot), Is.EqualTo(end));
+            else
+                Assert.That(Vector2.Distance(transform.GetWorldPosition(shot), transform.GetWorldPosition(target)), Is.InRange(0.15f, 0.17f));
+        });
+    }
+
     [TestCase(60, 210, 10, false)]
     [TestCase(260, 80, -12, false)]
     [TestCase(200, -150, 12, false)]

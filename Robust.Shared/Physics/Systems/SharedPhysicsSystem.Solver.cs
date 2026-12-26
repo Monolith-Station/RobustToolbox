@@ -70,8 +70,11 @@ public abstract partial class SharedPhysicsSystem
             var (invMassA, invMassB) = GetInvMass(bodyA, bodyB);
 
             (velocityConstraint.InvMassA, velocityConstraint.InvMassB) = (invMassA, invMassB);
-            velocityConstraint.InvIA = bodyA.InvI;
-            velocityConstraint.InvIB = bodyB.InvI;
+            // Mono Start
+            var grid = (contact.Flags & ContactFlags.Grid) != 0;
+            velocityConstraint.InvIA = grid && invMassA == 0 ? 0 : bodyA.InvI;
+            velocityConstraint.InvIB = grid && invMassB == 0 ? 0 : bodyB.InvI;
+            // Mono End
             velocityConstraint.ContactIndex = i;
             velocityConstraint.PointCount = pointCount;
 
@@ -85,8 +88,10 @@ public abstract partial class SharedPhysicsSystem
             positionConstraint.LocalCenterA = bodyA.LocalCenter;
             positionConstraint.LocalCenterB = bodyB.LocalCenter;
 
-            positionConstraint.InvIA = bodyA.InvI;
-            positionConstraint.InvIB = bodyB.InvI;
+            // Mono Start
+            positionConstraint.InvIA = velocityConstraint.InvIA;
+            positionConstraint.InvIB = velocityConstraint.InvIB;
+            // Mono End
             positionConstraint.LocalNormal = manifold.LocalNormal;
             positionConstraint.LocalPoint = manifold.LocalPoint;
             positionConstraint.PointCount = pointCount;

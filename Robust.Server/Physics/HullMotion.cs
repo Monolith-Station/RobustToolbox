@@ -1,5 +1,6 @@
 // Mono Start
 using System;
+using System.Collections.Generic;
 using System.Numerics;
 using Robust.Shared.Maths;
 using Robust.Shared.Physics;
@@ -15,26 +16,32 @@ internal struct HullMotion
     public Vector2 Center;
     public Vector2 Travel;
     public float Turn;
+    public float From;
     public float Stop;
     public float Reach;
     public Box2 Bounds;
+    public List<HullMotion>? History;
 
-    public HullMotion(Pose start, Vector2 pivot, Vector2 delta, float turn, Box2 local)
+    public int Parts => (History?.Count ?? 0) + 1;
+    public HullMotion Part(int i) => History != null && i < History.Count ? History[i] : this;
+
+    public HullMotion(Pose start, Vector2 pivot, Vector2 delta, float turn, Box2 local, float from = 0)
     {
         Start = start;
         Pivot = pivot;
         Center = Pose.Mul(start, pivot);
-        Turn = turn;
-        var end = new Pose(start.Position + delta, start.Quaternion2D.Angle + Turn);
-        Travel = Turn == 0 ? delta : Pose.Mul(end, pivot) - Center;
+        From = from;
         Stop = 1;
-        Reach = Travel.Length() + AngularReach(local);
+        var end = new Pose(start.Position + delta, start.Quaternion2D.Angle + turn);
+        Turn = turn / (1 - from);
+        Travel = (turn == 0 ? delta : Pose.Mul(end, pivot) - Center) / (1 - from);
+        Reach = (Travel.Length() + AngularReach(local)) * (1 - from);
         Bounds = WorldBounds(local);
     }
 
     public Pose At(float time)
     {
-        time = MathF.Min(time, Stop);
+        time = MathF.Min(time, Stop) - From;
         if (Turn == 0 || time == 0)
             return new Pose(Start.Position + time * Travel, Start.Quaternion2D);
         var rotation = new Quaternion2D(Start.Quaternion2D.Angle + Turn * time);
@@ -45,12 +52,12 @@ internal struct HullMotion
     {
         if (Turn == 0)
             return 1;
-        var relative = start - Center;
+        var relative = start + From * delta - Center;
         var travel = delta - Travel;
-        var arm = MathF.Max(relative.Length(), (relative + travel * Stop).Length());
+        var arm = MathF.Max(relative.Length(), (relative + travel * (Stop - From)).Length());
         var angle = MathF.Abs(Turn);
         var curvature = angle * (2 * travel.Length() + angle * arm);
-        return Math.Clamp((int)MathF.Ceiling(Stop * MathF.Sqrt(curvature / (2 * PhysicsConstants.LinearSlop))), 1, 256);
+        return Math.Clamp((int)MathF.Ceiling((Stop - From) * MathF.Sqrt(curvature / (2 * PhysicsConstants.LinearSlop))), 1, 256);
     }
 
     private float AngularReach(Box2 box) => Turn == 0 ? 0 :
@@ -59,7 +66,8 @@ internal struct HullMotion
     public Box2 WorldBounds(Box2 local)
     {
         var first = TransformBox(local, Start, false);
-        return first.Union(first.Translated(Travel)).Enlarged(AngularReach(local) + PhysicsConstants.PolygonRadius);
+        var duration = Stop - From;
+        return first.Union(first.Translated(Travel * duration)).Enlarged(AngularReach(local) * duration + PhysicsConstants.PolygonRadius);
     }
 
     public Box2 LocalBounds(Box2 world) => TransformBox(world.Enlarged(Reach + PhysicsConstants.PolygonRadius), Start, true);
@@ -78,10 +86,10 @@ internal struct HullMotion
         time = from;
         var boxA = Box2.Union(shapeA.Vertices[0], shapeA.Vertices[2]);
         var boxB = Box2.Union(shapeB.Vertices[0], shapeB.Vertices[2]);
-        var spinA = a.Stop == 1 ? a.Turn : 0;
-        var spinB = b.Stop == 1 ? b.Turn : 0;
+        var spinA = a.Turn;
+        var spinB = b.Turn;
         var acceleration = MathF.Abs(spinA) * a.AngularReach(boxA) + MathF.Abs(spinB) * b.AngularReach(boxB);
-        var delta = (b.Stop == 1 ? b.Travel : default) - (a.Stop == 1 ? a.Travel : default);
+        var delta = b.Travel - a.Travel;
         var skin = shapeA.Radius + shapeB.Radius;
         const float inset = PhysicsConstants.LinearSlop / 8;
         for (var i = 0; i < 96 && time < limit; i++)

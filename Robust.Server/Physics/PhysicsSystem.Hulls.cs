@@ -24,27 +24,40 @@ public sealed partial class PhysicsSystem
     [Dependency] private SharedMapSystem _hullMaps = default!;
 
     private record struct Hull(Entity<PhysicsComponent, TransformComponent> Body, MapGridComponent Grid,
-        FixturesComponent Fixtures, HullMotion Motion, int Offset, int Group)
+        FixturesComponent Fixtures, HullMotion Motion, int Offset, Vector2 Velocity, float Angular)
     {
-        public HullMotion Motion = Motion;
+        public EntityUid Parent = Body.Comp2.ParentUid;
+        public int Revision;
+        public int Batch;
+        public bool Invalid;
+        public Vector2 Force;
+        public float Torque;
     }
 
-    private record struct Hit(int A, int B, string IdA, string IdB, Fixture FixtureA, Fixture FixtureB, float Time);
+    private record struct Hit(int A, int B, string IdA, string IdB, Fixture FixtureA, Fixture FixtureB,
+        int RevisionA, int RevisionB, float Time);
 
     private List<Hull> _hulls = new();
     private Dictionary<EntityUid, int> _hullIndex = new();
     private Dictionary<MapId, float> _reach = new();
     private List<Entity<MapGridComponent>> _nearby = new();
-    private List<(int A, int B)> _pairs = new();
+    private PriorityQueue<Hit, (float Time, int Map)> _hits = new();
     private HashSet<(Fixture, Fixture)> _rejected = new();
+    private List<Hit> _earliest = new();
+    private HashSet<(int A, int B)> _retry = new();
+    private Stack<List<HullMotion>> _paths = new();
+    private List<EntityUid> _impactedGrids = new();
 
-    internal bool TryGetSweep(EntityUid uid, Transform start, Transform end, out HullMotion motion)
+    internal ReadOnlySpan<EntityUid> ImpactedGrids => CollectionsMarshal.AsSpan(_impactedGrids);
+
+    internal bool TryGetSweep(EntityUid uid, Transform? before, Transform end, out HullMotion motion)
     {
         motion = default;
-        if (!_hullIndex.TryGetValue(uid, out var i))
+        if (!_hullIndex.TryGetValue(uid, out var i) || _hulls[i].Invalid)
             return false;
         motion = _hulls[i].Motion;
-        if (motion.Start.Position != start.Position || motion.Start.Quaternion2D.Angle != start.Quaternion2D.Angle)
+        var initial = motion.Part(0).Start;
+        if (before is { } start && (initial.Position != start.Position || initial.Quaternion2D.Angle != start.Quaternion2D.Angle))
             return false;
         var expected = motion.At(1);
         return Vector2.DistanceSquared(expected.Position, end.Position) <= PhysicsConstants.LinearSlop * PhysicsConstants.LinearSlop &&
@@ -52,20 +65,29 @@ public sealed partial class PhysicsSystem
     }
 
     internal override void SweepBodies(ReadOnlySpan<IslandData> islands, Vector2[] positions, float[] angles,
-        Vector2[] velocities, bool[] sleep, in SolverData data)
+        Vector2[] velocities, float[] angular, bool[] sleep, in SolverData data)
     {
         _controllerOffsets.Clear();
         _controllerPairs.Clear();
         var controllerTravel = 0f;
+        foreach (ref readonly var previous in CollectionsMarshal.AsSpan(_hulls))
+        {
+            if (previous.Motion.History is not { } path)
+                continue;
+            path.Clear();
+            _paths.Push(path);
+        }
         _hulls.Clear();
+        _batch = 0;
         _hullIndex.Clear();
+        _impactedGrids.Clear();
+        _solverJoints.Clear();
         _reach.Clear();
-        _pairs.Clear();
+        _hits.Clear();
         _rejected.Clear();
         var fast = false;
         foreach (ref readonly var island in islands)
         {
-            var firstHull = _hulls.Count;
             for (var i = 0; i < island.Bodies.Count; i++)
             {
                 var body = island.Bodies[i];
@@ -99,40 +121,86 @@ public sealed partial class PhysicsSystem
                 var start = GetPhysicsTransform(body.Owner, xform);
                 var turn = angle + ((float) xform.LocalRotation - start.Quaternion2D.Angle);
                 var motion = new HullMotion(start, body.Comp1.LocalCenter, delta, turn, grid.LocalAABB);
-                var group = island.Joints.Count > 0 ? _hulls.Count : -1;
                 _hullIndex.Add(body.Owner, _hulls.Count);
-                _hulls.Add(new Hull(body, grid, fixtures, motion, index, group));
+                _hulls.Add(new Hull(body, grid, fixtures, motion, index, velocities[index], angular[index]));
                 if (motion.Reach > _reach.GetValueOrDefault(xform.MapID))
                     _reach[xform.MapID] = motion.Reach;
                 fast |= motion.Reach >= grid.TileSize * 0.25f;
             }
-            if (island.Joints.Count > 0 && _hulls.Count - firstHull > 1)
-                GroupConnectedHulls(in island, firstHull);
         }
 
-        var moving = _hulls.Count;
         if (fast)
-            SweepGrids(moving, positions, angles, sleep);
-        SweepControllers(moving, MathF.Sqrt(controllerTravel), positions, velocities, sleep, in data);
+        {
+            foreach (ref readonly var island in islands)
+            {
+                foreach (var (original, joint) in island.Joints)
+                {
+                    if (_hullIndex.ContainsKey(joint.BodyAUid) || _hullIndex.ContainsKey(joint.BodyBUid))
+                        _solverJoints[original] = joint;
+                }
+            }
+            var moving = _hulls.Count;
+            for (var i = 0; i < moving; i++)
+            {
+                var hull = _hulls[i];
+                if (hull.Motion.Reach >= hull.Grid.TileSize * 0.25f)
+                    QueueImpacts(i, 0);
+            }
+            while (_hits.TryPeek(out var first, out var key))
+            {
+                if (!CurrentHit(in first, key.Map))
+                {
+                    _hits.Dequeue();
+                    continue;
+                }
+                _batch++;
+                ClearImpact();
+                _retry.Clear();
+                do
+                {
+                    var hit = _hits.Dequeue();
+                    AddImpact(in hit, key.Map);
+                } while (_hits.TryPeek(out _, out var next) && next == key);
+                if (_support.Count > 0)
+                    ResolveImpact(key.Time, positions, angles, velocities, angular, sleep, in data);
+                foreach (var (i, j) in _retry)
+                {
+                    var a = _hulls[i];
+                    var b = _hulls[j];
+                    if ((a.Batch != _batch || a.Body.Comp1.BodyType == BodyType.Static) &&
+                        (b.Batch != _batch || b.Body.Comp1.BodyType == BodyType.Static) &&
+                        a.Body.Comp2.MapID == b.Body.Comp2.MapID && CanSweep(in a) && CanSweep(in b))
+                        FindImpacts(i, j, in a, in b, MathF.Max(a.Motion.From, b.Motion.From));
+                }
+            }
+            if (_batch > 0)
+            {
+                ClearImpact();
+                foreach (ref var hull in CollectionsMarshal.AsSpan(_hulls))
+                {
+                    if (hull.Body.Comp2.ParentUid == hull.Parent)
+                        continue;
+                    hull.Invalid = true;
+                    if (hull.Offset < 0)
+                        continue;
+                    positions[hull.Offset] = default;
+                    angles[hull.Offset] = 0;
+                    velocities[hull.Offset] = hull.Body.Comp1.LinearVelocity;
+                    angular[hull.Offset] = hull.Body.Comp1.AngularVelocity;
+                    sleep[hull.Offset] = false;
+                }
+            }
+            _nearby.Clear();
+        }
+        SweepControllers(_hulls.Count, MathF.Sqrt(controllerTravel), positions, velocities, sleep, in data);
     }
 
-    private void GroupConnectedHulls(in IslandData island, int firstHull)
-    {
-        var hulls = CollectionsMarshal.AsSpan(_hulls);
-        foreach (var (_, joint) in island.Joints)
-        {
-            if (!joint.Enabled || !_hullIndex.TryGetValue(joint.BodyAUid, out var a) ||
-                !_hullIndex.TryGetValue(joint.BodyBUid, out var b))
-                continue;
-            while (hulls[a].Group != a)
-                a = hulls[a].Group;
-            while (hulls[b].Group != b)
-                b = hulls[b].Group;
-            hulls[Math.Max(a, b)].Group = Math.Min(a, b);
-        }
-        for (var i = firstHull; i < hulls.Length; i++)
-            hulls[i].Group = hulls[hulls[i].Group].Group;
-    }
+    private bool CanSweep(in Hull hull) => !hull.Invalid && !hull.Grid.Deleted && !hull.Body.Comp1.Deleted && hull.Body.Comp1.CanCollide &&
+        hull.Body.Comp2.ParentUid == hull.Parent && hull.Parent == hull.Body.Comp2.MapUid && !EntityManager.IsQueuedForDeletion(hull.Body.Owner);
+
+    private static bool ValidContact(Contact contact) => contact.Enabled && contact.FixtureA?.Hard == true &&
+        contact.FixtureB?.Hard == true && (contact.Flags & (ContactFlags.Grid | ContactFlags.Filter |
+            ContactFlags.Deleting | ContactFlags.RetiredGridPart)) == ContactFlags.Grid;
 
     private int GetHullIndex(EntityUid uid, MapGridComponent grid)
     {
@@ -142,95 +210,44 @@ public sealed partial class PhysicsSystem
             !TryComp(uid, out FixturesComponent? fixtures) || !TryComp(uid, out TransformComponent? xform) ||
             xform.ParentUid != xform.MapUid)
             return -1;
-        var motion = new HullMotion(GetPhysicsTransform(uid, xform), body.LocalCenter, default, 0, grid.LocalAABB) { Stop = 0 };
+        var motion = new HullMotion(GetPhysicsTransform(uid, xform), body.LocalCenter, default, 0, grid.LocalAABB);
         index = _hulls.Count;
         _hullIndex.Add(uid, index);
-        _hulls.Add(new Hull((uid, body, xform), grid, fixtures, motion, -1, -1));
+        _hulls.Add(new Hull((uid, body, xform), grid, fixtures, motion, -1, body.LinearVelocity, body.AngularVelocity));
         return index;
     }
 
-    private void SweepGrids(int moving, Vector2[] positions, float[] angles, bool[] sleep)
+    private void QueueImpacts(int i, float from)
     {
-        for (var i = 0; i < moving; i++)
-        {
-            var a = _hulls[i];
-            if (a.Motion.Reach < a.Grid.TileSize * 0.25f)
-                continue;
-            var map = a.Body.Comp2.MapID;
-            _nearby.Clear();
-            _hullMaps.FindGridsIntersecting(map, a.Motion.Bounds.Enlarged(_reach[map]), ref _nearby, approx: true, includeMap: false);
-            foreach (var (uid, grid) in _nearby)
-            {
-                if (uid == a.Body.Owner)
-                    continue;
-                var j = GetHullIndex(uid, grid);
-                if (j < 0)
-                    continue;
-
-                var b = _hulls[j];
-                if (j < i && b.Motion.Reach >= grid.TileSize * 0.25f || !a.Motion.Bounds.Intersects(b.Motion.Bounds) ||
-                    !ShouldCollideJoints(a.Body.Owner, uid))
-                    continue;
-                _pairs.Add((i, j));
-            }
-        }
+        var a = _hulls[i];
+        var map = a.Body.Comp2.MapID;
         _nearby.Clear();
-        if (_pairs.Count == 0)
-            return;
-
-        var hulls = CollectionsMarshal.AsSpan(_hulls);
-        var from = 0f;
-        while (from < 1f)
+        _hullMaps.FindGridsIntersecting(map, a.Motion.Bounds.Enlarged(_reach.GetValueOrDefault(map)), ref _nearby, approx: true, includeMap: false);
+        foreach (var (uid, grid) in _nearby)
         {
-            var best = new Hit { Time = 1f };
-            foreach (var (i, j) in _pairs)
-            {
-                ref var a = ref hulls[i];
-                ref var b = ref hulls[j];
-                if (a.Motion.Stop < 1 && b.Motion.Stop < 1 || a.Grid.Deleted || b.Grid.Deleted ||
-                    EntityManager.IsQueuedForDeletion(a.Body.Owner) || EntityManager.IsQueuedForDeletion(b.Body.Owner))
-                    continue;
-                if (a.Grid.ChunkCount <= b.Grid.ChunkCount)
-                    FindImpact(i, j, in a, in b, from, ref best);
-                else
-                    FindImpact(j, i, in b, in a, from, ref best);
-            }
-
-            if (best.Time >= 1)
-                break;
-            ref var first = ref hulls[best.A];
-            ref var second = ref hulls[best.B];
-            if (!best.FixtureA.Contacts.ContainsKey(best.FixtureB))
-            {
-                AddPair(first.Body, second.Body, best.IdA, best.IdB, best.FixtureA, 0, best.FixtureB, 0,
-                    first.Body.Comp1, second.Body.Comp1, ContactFlags.Grid);
-                if (!best.FixtureA.Contacts.ContainsKey(best.FixtureB))
-                {
-                    _rejected.Add((best.FixtureA, best.FixtureB));
-                    continue;
-                }
-            }
-
-            from = best.Time;
-            for (var k = 0; k < moving; k++)
-            {
-                ref var hull = ref hulls[k];
-                if (hull.Motion.Stop < 1 || k != best.A && k != best.B &&
-                    (hull.Group < 0 || hull.Group != first.Group && hull.Group != second.Group))
-                    continue;
-                hull.Motion.Stop = from;
-                positions[hull.Offset] = hull.Motion.At(from).Position - hull.Motion.Start.Position;
-                angles[hull.Offset] = hull.Motion.Turn * from;
-                sleep[hull.Offset] = false;
-            }
+            if (uid == a.Body.Owner)
+                continue;
+            var j = GetHullIndex(uid, grid);
+            if (j < 0)
+                continue;
+            var b = _hulls[j];
+            if (b.Invalid || j < i && (a.Batch == 0 ? b.Motion.Reach >= grid.TileSize * 0.25f : b.Batch == a.Batch && b.Body.Comp1.BodyType != BodyType.Static) ||
+                a.Body.Comp1.BodyType != BodyType.Dynamic && b.Body.Comp1.BodyType != BodyType.Dynamic ||
+                !a.Motion.Bounds.Intersects(b.Motion.Bounds) || !ShouldCollideJoints(a.Body.Owner, uid))
+                continue;
+            if (a.Grid.ChunkCount <= grid.ChunkCount)
+                FindImpacts(i, j, in a, in b, from);
+            else
+                FindImpacts(j, i, in b, in a, from);
         }
     }
 
-    private void FindImpact(int i, int j, in Hull a, in Hull b, float from, ref Hit best)
+    private void FindImpacts(int i, int j, in Hull a, in Hull b, float from)
     {
-        if (a.Motion.Turn == 0 && b.Motion.Turn == 0 && a.Motion.Stop == b.Motion.Stop &&
-            a.Motion.Travel == b.Motion.Travel)
+        if (a.Motion.Turn == 0 && b.Motion.Turn == 0 && a.Motion.Travel == b.Motion.Travel)
             return;
+        var earliest = 1f;
+        _earliest.Clear();
         var overlap = a.Motion.Bounds.Intersect(b.Motion.Bounds);
         var chunks = _hullMaps.GetLocalMapChunks(a.Body.Owner, a.Grid, a.Motion.LocalBounds(overlap));
         while (chunks.MoveNext(out var chunk))
@@ -256,15 +273,23 @@ public sealed partial class PhysicsSystem
                     {
                         if (!fixtureB.Hard || fixtureB.Shape is not PolygonShape { VertexCount: 4 } shapeB ||
                             !ShouldCollide(fixtureA, fixtureB) || _rejected.Contains((fixtureA, fixtureB)) ||
-                            fixtureA.Contacts.TryGetValue(fixtureB, out var contact) && (!contact.Enabled ||
-                            (contact.Flags & (ContactFlags.Filter | ContactFlags.Deleting | ContactFlags.RetiredGridPart)) != 0))
+                            fixtureA.Contacts.TryGetValue(fixtureB, out var contact) && !ValidContact(contact))
                             continue;
-                        if (HullMotion.Impact(a.Motion, shapeA, b.Motion, shapeB, from, best.Time, out var time))
-                            best = new Hit(i, j, idA, idB, fixtureA, fixtureB, time);
+                        if (!HullMotion.Impact(a.Motion, shapeA, b.Motion, shapeB, from, MathF.BitIncrement(earliest), out var time) || time >= 1)
+                            continue;
+                        if (time < earliest)
+                        {
+                            earliest = time;
+                            _earliest.Clear();
+                        }
+                        _earliest.Add(new Hit(i, j, idA, idB, fixtureA, fixtureB, a.Revision, b.Revision, time));
                     }
                 }
             }
         }
+        foreach (var hit in _earliest)
+            _hits.Enqueue(hit, (hit.Time, a.Body.Comp2.MapID.Value));
+        _earliest.Clear();
     }
 }
 // Mono End

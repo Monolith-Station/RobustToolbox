@@ -61,7 +61,7 @@ public sealed partial class PhysicsSystem
                 foreach (var (gridUid, grid) in _nearby)
                 {
                     var index = GetHullIndex(gridUid, grid);
-                    if (index < 0 || _hulls[index].Motion.Reach >= PhysicsConstants.LinearSlop ||
+                    if (index < 0 || _hulls[index].Invalid || _hulls[index].Motion.History != null || _hulls[index].Motion.Reach >= PhysicsConstants.LinearSlop ||
                         !TryComp(gridUid, out BroadphaseComponent? tree))
                         continue;
                     _controllerPairs.Add(new ControllerPair(fixture.Proxies[0], index, tree));
@@ -79,7 +79,7 @@ public sealed partial class PhysicsSystem
         for (var i = 0; i < moving; i++)
         {
             var hull = _hulls[i];
-            if (hull.Motion.Reach < PhysicsConstants.LinearSlop ||
+            if (hull.Invalid || hull.Motion.History == null && hull.Motion.Reach < PhysicsConstants.LinearSlop ||
                 !TryComp(hull.Body.Comp2.MapUid, out BroadphaseComponent? map) ||
                 !TryComp(hull.Body.Owner, out BroadphaseComponent? tree))
                 continue;
@@ -90,6 +90,11 @@ public sealed partial class PhysicsSystem
                 if (broadphase.Tree.RootBounds is not { } local)
                     continue;
                 bounds = hull.Motion.WorldBounds(local);
+                if (hull.Motion.History is { } history)
+                {
+                    foreach (var part in history)
+                        bounds = bounds.Union(part.WorldBounds(local));
+                }
             }
             var state = (Pairs: _controllerPairs, Index: i, Tree: tree);
             map.DynamicTree.QueryAabb(ref state, static (ref (List<ControllerPair> Pairs, int Index, BroadphaseComponent Tree) s, in FixtureProxy p) =>
@@ -135,7 +140,14 @@ public sealed partial class PhysicsSystem
             foreach (ref readonly var pair in pairs)
             {
                 var motion = pair.Hull < 0 ? new HullMotion { Start = Pose.Empty, Stop = 1 } : _hulls[pair.Hull].Motion;
-                FindWall(in pair, in motion, origin, delta, from, ref hit);
+                for (var i = 0; i < motion.Parts; i++)
+                {
+                    var part = motion.Part(i);
+                    if (part.From >= hit.Time)
+                        break;
+                    if (part.Stop > from)
+                        FindWall(in pair, in part, origin, delta, MathF.Max(from, part.From), ref hit);
+                }
             }
             if (hit.Time >= 1)
                 break;
@@ -182,9 +194,9 @@ public sealed partial class PhysicsSystem
         var circle = (PhysShapeCircle) pair.Controller.Fixture.Shape;
         var start = Pose.MulT(motion.At(from), origin + from * delta);
         var segments = motion.RelativeSegments(origin, delta);
-        for (var i = 1; from < hit.Time && i <= segments + 1; i++)
+        for (var i = 1; from < hit.Time && i <= segments; i++)
         {
-            var to = i > segments ? 1 : motion.Stop * (i / (float) segments);
+            var to = i == segments ? motion.Stop : motion.From + (motion.Stop - motion.From) * (i / (float) segments);
             if (to <= from)
                 continue;
             var end = Pose.MulT(motion.At(to), origin + to * delta);
@@ -252,6 +264,7 @@ public sealed partial class PhysicsSystem
 
     internal override void CommitSweeps()
     {
+        CommitWokenGrids();
         foreach (var (proxy, position, velocity) in _pushes)
         {
             if (proxy.Body.Deleted || !proxy.Body.CanCollide || proxy.Xform.ParentUid != proxy.Xform.MapUid ||

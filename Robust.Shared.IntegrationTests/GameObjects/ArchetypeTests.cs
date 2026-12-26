@@ -67,6 +67,53 @@ internal sealed partial class ArchetypeTests
 
     // Mono Start
     [Test]
+    public void DenseQueriesSurviveBucketGrowth()
+    {
+        var (entMan, _) = Setup();
+        var transforms = entMan.GetEntityQuery<TransformComponent>();
+        var metadata = entMan.GetEntityQuery<MetaDataComponent>();
+        var first = entMan.Spawn();
+        var firstTransform = transforms.GetComponent(first);
+        var firstMeta = metadata.GetComponent(first);
+        var archetype = entMan.GetArchetypeIndex(first);
+
+        foreach (var boundary in new[] { 256, 4096, 8192, 65536 })
+        {
+            while (entMan.GenerateEntityUid().Id < boundary - 2) { }
+            var left = entMan.Spawn();
+            var right = entMan.Spawn();
+            var next = new EntityUid(boundary + 256);
+            Assert.That(left.Id, Is.EqualTo(boundary - 1));
+            Assert.That(right.Id, Is.EqualTo(boundary));
+            Assert.That(entMan.GetArchetypeIndex(left), Is.EqualTo(archetype));
+            Assert.That(entMan.GetArchetypeIndex(right), Is.EqualTo(archetype));
+            Assert.That(entMan.GetArchetypeIndex(next), Is.EqualTo(EntityManager.NoArchetype));
+            Assert.That(transforms.HasComponent(next), Is.False);
+            Assert.That(metadata.HasComponent(next), Is.False);
+
+            var rightTransform = transforms.GetComponent(right);
+            entMan.DeleteEntity(left);
+            Assert.That(entMan.HasComponent<MetaDataComponent>(left), Is.False);
+            Assert.That(entMan.HasComponent<TransformComponent>(left), Is.False);
+            Assert.That(transforms.GetComponent(right), Is.SameAs(rightTransform));
+            Assert.That(entMan.GetArchetypeIndex(left), Is.EqualTo(EntityManager.NoArchetype));
+            Assert.That(transforms.GetComponent(first), Is.SameAs(firstTransform));
+            Assert.That(metadata.GetComponent(first), Is.SameAs(firstMeta));
+            Assert.That(entMan.GetArchetypeIndex(first), Is.EqualTo(archetype));
+        }
+
+        entMan.FlushEntities();
+        entMan.ClearComponents();
+        var fresh = entMan.Spawn();
+        Assert.That(entMan.HasComponent<MetaDataComponent>(first), Is.False);
+        Assert.That(entMan.HasComponent<TransformComponent>(first), Is.False);
+        Assert.That(entMan.GetArchetypeIndex(first), Is.EqualTo(EntityManager.NoArchetype));
+        Assert.That(entMan.GetArchetypeIndex(fresh), Is.EqualTo(archetype));
+        Assert.That(transforms.HasComponent(fresh));
+        Assert.That(metadata.HasComponent(fresh));
+    }
+
+    [Test]
     public void MixedDispatchPreservesTiesAcrossLookupPaths()
     {
         var (entMan, _) = Setup();

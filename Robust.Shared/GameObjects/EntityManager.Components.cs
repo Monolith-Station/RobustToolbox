@@ -458,7 +458,11 @@ namespace Robust.Shared.GameObjects
             if (denseIndex >= 0)
             {
                 var array = _entTraitJaggedArray[denseIndex];
-                array.EnsureCapacity(uid.Id);
+                // Mono Start
+                var capacity = array.Capacity;
+                if (uid.Id >= capacity)
+                    array.EnsureCapacity(Math.Max(uid.Id, capacity + capacity / 4));
+                // Mono End
                 array.Add(uid.Id, component);
             }
 

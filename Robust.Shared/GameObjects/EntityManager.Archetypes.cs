@@ -13,13 +13,14 @@ public abstract partial class EntityManager
      */
 
     private const int ArchetypeBucketSize = 256;
+    private const int EntityBucketSize = 4096; // Mono
 
     internal const int NoArchetype = -1;
 
     /// <summary>
-    /// Archetype index of each entity, by <see cref="EntityUid.Id"/>.
+    /// Mono - Archetype index of each entity, by <see cref="EntityUid.Id"/>.
     /// </summary>
-    private readonly JaggedArray<int> _entArchetypes = new(ArchetypeBucketSize, NoArchetype, ArchetypeBucketSize);
+    private readonly JaggedArray<int> _entArchetypes = new(EntityBucketSize, NoArchetype, 0);
 
     /// <summary>
     /// Archetypes by index. Index 0 is the empty archetype.

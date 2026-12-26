@@ -89,6 +89,36 @@ public sealed class PvsSentHistoryTest : RobustIntegrationTest
 
     // Mono Start
     [Test]
+    public void AddedEntitiesPreserveOrderAcrossGapsAndReuse()
+    {
+        var added = new PvsSystem.AddedEntities();
+        var seen = new List<int>();
+        Check([], []);
+        Check([10, 11, 12, 11, 14, 9, 13, 14, 12, 18], [10, 11, 12, 14, 9, 13, 18]);
+        Check([7], [7]);
+        Check([25, 26, 27], [25, 26, 27]);
+
+        void Check(int[] ids, int[] expected)
+        {
+            added.Clear();
+            foreach (var id in ids)
+                added.Add(new EntityUid(id));
+
+            for (var id = 0; id <= 28; id++)
+                Assert.That(added.Contains(new EntityUid(id)), Is.EqualTo(expected.Contains(id)));
+
+            for (var i = 0; i < 2; i++)
+            {
+                seen.Clear();
+                foreach (var uid in added)
+                    seen.Add(uid.Id);
+
+                Assert.That(seen, Is.EqualTo(expected));
+            }
+        }
+    }
+
+    [Test]
     public async Task LatestAckReleasesEntryBudget()
     {
         await using var pair = await StartConnectedPair();

@@ -17,9 +17,9 @@ namespace Robust.Server.GameStates
         [Dependency] private IGameTiming _gameTiming = default!;
 
         /// <summary>
-        /// if it's a new entity we need to GetEntityState from tick 0.
+        /// Mono - if it's a new entity we need to GetEntityState from tick 0.
         /// </summary>
-        private HashSet<EntityUid>[] _addEntities = new HashSet<EntityUid>[DirtyBufferSize];
+        private AddedEntities[] _addEntities = new AddedEntities[DirtyBufferSize];
         private HashSet<EntityUid>[] _dirtyEntities = new HashSet<EntityUid>[DirtyBufferSize];
         private int _currentIndex = 1;
 
@@ -27,7 +27,7 @@ namespace Robust.Server.GameStates
         {
             for (var i = 0; i < DirtyBufferSize; i++)
             {
-                _addEntities[i] = new HashSet<EntityUid>(32);
+                _addEntities[i] = new AddedEntities(); // Mono
                 _dirtyEntities[i] = new HashSet<EntityUid>(32);
             }
             EntityManager.EntityAdded += OnEntityAdd;
@@ -59,7 +59,61 @@ namespace Robust.Server.GameStates
                 _dirtyEntities[_currentIndex].Add(uid);
         }
 
-        private bool TryGetDirtyEntities(GameTick tick, [NotNullWhen(true)] out HashSet<EntityUid>? addEntities, [NotNullWhen(true)] out HashSet<EntityUid>? dirtyEntities)
+        // Mono Start
+        internal sealed class AddedEntities
+        {
+            private int _first;
+            private int _count;
+            private HashSet<EntityUid> _tail = new();
+
+            public void Add(EntityUid uid)
+            {
+                if (_count == 0)
+                    _first = uid.Id;
+
+                var offset = (uint) (uid.Id - _first);
+                if (offset == _count && _tail.Count == 0)
+                    _count++;
+                else if (offset >= _count)
+                    _tail.Add(uid);
+            }
+
+            public bool Contains(EntityUid uid)
+            {
+                return (uint) (uid.Id - _first) < _count || _tail.Contains(uid);
+            }
+
+            public void Clear()
+            {
+                _count = 0;
+                _tail.Clear();
+            }
+
+            public Enumerator GetEnumerator() => new(_first, _count, _tail.GetEnumerator());
+
+            public struct Enumerator(int first, int count, HashSet<EntityUid>.Enumerator tail)
+            {
+                public EntityUid Current { get; private set; }
+
+                public bool MoveNext()
+                {
+                    if (count > 0)
+                    {
+                        count--;
+                        Current = new EntityUid(first++);
+                        return true;
+                    }
+
+                    if (!tail.MoveNext())
+                        return false;
+
+                    Current = tail.Current;
+                    return true;
+                }
+            }
+        }
+
+        private bool TryGetDirtyEntities(GameTick tick, [NotNullWhen(true)] out AddedEntities? addEntities, [NotNullWhen(true)] out HashSet<EntityUid>? dirtyEntities)
         {
             var currentTick = _gameTiming.CurTick;
             if (currentTick.Value - tick.Value >= DirtyBufferSize)
@@ -74,6 +128,7 @@ namespace Robust.Server.GameStates
             dirtyEntities = _dirtyEntities[index];
             return true;
         }
+        // Mono End
 
         private void CleanupDirty()
         {

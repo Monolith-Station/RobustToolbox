@@ -18,7 +18,6 @@ using Robust.Shared.GameObjects;
 using Robust.Shared.GameStates;
 using Robust.Shared.Map;
 using Robust.Shared.Network;
-using Robust.Shared.Network.Messages; // Mono
 using Robust.Shared.Player;
 using Robust.Shared.Threading;
 using Robust.Shared.Timing;
@@ -176,14 +175,6 @@ internal sealed partial class PvsSystem : EntitySystem
         if (!_configManager.IsCVarRegistered(threshold.Name))
             _configManager.RegisterCVar(threshold.Name, threshold.DefaultValue, threshold.Flags);
         Subs.CVar(_configManager, threshold, v => _reliableEntryThreshold = v, true);
-        var preload = CVarDef.Create("net.pvs_preload", true, CVar.ARCHIVE | CVar.SERVERONLY);
-        var cache = CVarDef.Create("net.pvs_cache_entries", true, CVar.ARCHIVE | CVar.SERVERONLY);
-        if (!_configManager.IsCVarRegistered(preload.Name))
-            _configManager.RegisterCVar(preload.Name, preload.DefaultValue, preload.Flags);
-        if (!_configManager.IsCVarRegistered(cache.Name))
-            _configManager.RegisterCVar(cache.Name, cache.DefaultValue, cache.Flags);
-        Subs.CVar(_configManager, preload, v => _preload = v, true);
-        Subs.CVar(_configManager, cache, v => _cacheEntries = v, true);
         // Mono End
         Subs.CVar(_configManager, CVars.NetPvsAsync, OnAsyncChanged, true);
         Subs.CVar(_configManager, CVars.NetPvsCompressLevel, ResetParallelism, true);
@@ -525,7 +516,6 @@ internal sealed partial class PvsSystem : EntitySystem
 
         foreach (var session in _disconnected)
         {
-            StateBaseline.Release(session.Channel); // Mono
             if (PlayerData.Remove(session, out var pvsSession))
             {
                 ClearSendHistory(pvsSession);

@@ -5,7 +5,6 @@ using Robust.Shared.GameObjects;
 using Robust.Shared.GameStates;
 using Robust.Shared.IoC;
 using Robust.Shared.Log;
-using Robust.Shared.Network.Messages; // Mono
 using Robust.Shared.Player;
 using Robust.Shared.Serialization;
 using Robust.Shared.Timing;
@@ -16,10 +15,6 @@ namespace Robust.Server.GameStates;
 internal sealed partial class PvsSystem
 {
     [Dependency] private IRobustSerializer _serializer = default!;
-    // Mono Start
-    private bool _preload;
-    private bool _cacheEntries;
-    // Mono End
 
     /// <summary>
     /// Get and serialize <see cref="GameState"/> objects for each player. Compressing & sending the states is done later.
@@ -76,23 +71,10 @@ internal sealed partial class PvsSystem
             data.StateStream = data.GetStateBuffer();
             // Mono Start
             data.EmptyState = null;
-            data.Baseline = null;
-            data.Packed = false;
             if (data.States.Count == 0 && data.Deletions.Count == 0 && data.PlayerStates.Count == 0)
                 data.EmptyState = state;
             else
-            {
-                if ((_preload || _cacheEntries) && data.Budget.EnteringSent > 0 && !data.RequestedFull && data.Session.Channel != null)
-                {
-                    var baseline = StateBaseline.For(data.Session.Channel);
-                    if (_preload && baseline.Templates is { } templates)
-                        data.Packed = templates.Pack(state);
-                    if (_cacheEntries)
-                        data.Baseline = baseline;
-                }
-
                 _serializer.SerializeDirect(data.StateStream, state);
-            }
 
             if (_profileSample >= 0)
                 ProfilePrepared(data, index);

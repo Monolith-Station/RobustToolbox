@@ -182,7 +182,8 @@ namespace Robust.UnitTesting
                                 channel = ServerChannel;
                             }
 
-                            var message = DeserializeNetMessage(data, channel); // Mono
+                            var message = DeserializeNetMessage(data);
+                            message.MsgChannel = channel;
                             if (_callbacks.TryGetValue(message.GetType(), out var callback))
                             {
                                 callback(message);
@@ -421,11 +422,10 @@ namespace Robust.UnitTesting
                 return new DataMessage(pooledBuffer, length, netMessage.GetType(), remoteUid);
             }
 
-            private NetMessage DeserializeNetMessage(DataMessage message, INetChannel channel) // Mono
+            private NetMessage DeserializeNetMessage(DataMessage message)
             {
                 var buffer = message.PooledNetBuffer;
                 var netMessage = (NetMessage) Activator.CreateInstance(message.MessageType)!;
-                netMessage.MsgChannel = channel; // Mono
                 lock (_deserializationMessage)
                 {
                     _deserializationMessage.m_data = buffer;

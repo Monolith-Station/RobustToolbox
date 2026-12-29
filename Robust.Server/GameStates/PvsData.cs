@@ -166,11 +166,7 @@ internal sealed class PvsSession(ICommonSession session, ResizableMemoryRegion<P
     /// The serialized game state object. Null if there is no state waiting to be sent.
     /// </summary>
     public MemoryStream? StateStream;
-    // Mono Start
-    internal GameState? EmptyState;
-    internal StateBaseline? Baseline;
-    internal bool Packed;
-    // Mono End
+    internal GameState? EmptyState; // Mono
 
     internal PvsRateWindow ProfileWindow; // Mono
 

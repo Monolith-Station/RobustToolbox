@@ -7,10 +7,6 @@ using System.Linq;
 using System.Numerics;
 using System.Reflection;
 using System.Threading;
-// Mono Start
-using Robust.Shared.ContentPack;
-using Robust.Shared.GameStates;
-// Mono End
 using Robust.Shared.Log;
 using Robust.Shared.Maths;
 using Robust.Shared.Reflection;
@@ -25,11 +21,6 @@ namespace Robust.Shared.Serialization
         [Dependency] private ILogManager _logManager = default!;
 
         private readonly Dictionary<Type, Dictionary<string, Type?>> _cachedSerialized = new();
-
-        // Mono Start
-        [Dependency] private IResourceManager _resources = default!;
-        internal Lazy<PvsTemplates?> Templates = default!;
-        // Mono End
 
         private ISawmill LogSzr = default!;
 
@@ -92,7 +83,6 @@ namespace Robust.Shared.Serialization
                 throw new InvalidOperationException("Already initialized!");
 
             _initialized = true;
-            Templates = new Lazy<PvsTemplates?>(() => PvsTemplates.Load(_resources)); // Mono
 
             var types = _reflectionManager.FindTypesWithAttribute<NetSerializableAttribute>()
                 .OrderBy(x => x.FullName, StringComparer.InvariantCulture)

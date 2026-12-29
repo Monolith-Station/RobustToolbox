@@ -1,14 +1,11 @@
 // Mono Start
-using System.IO;
 using System.Numerics;
 using NUnit.Framework;
 using Robust.Client.GameStates;
 using Robust.Server.GameStates;
 using Robust.Shared;
 using Robust.Shared.GameObjects;
-using Robust.Shared.GameStates;
 using Robust.Shared.Map;
-using Robust.Shared.Serialization;
 using Robust.Shared.Network.Messages;
 using Robust.Shared.Timing;
 using Robust.UnitTesting;
@@ -96,53 +93,6 @@ public sealed class EntryDeliveryTest : RobustIntegrationTest
         await server.WaitRunTicks(1);
         Assert.That(data.DeliveryHint, Is.EqualTo(MsgState.DeliveryHint.Default));
         Assert.That(data.EmptyState, Is.Not.Null);
-    }
-
-    [Test]
-    public async Task ChunkActivationPreservesInstanceAndChanges()
-    {
-        await using var pair = await StartConnectedPair();
-        var (client, server) = pair;
-        await RunTicksSync(server, client, 10);
-        using var blob = new MemoryStream();
-        using var writer = new BinaryWriter(blob);
-        writer.Write((byte)1);
-        writer.Write("Panel");
-        writer.Write((ushort)1);
-        writer.Write(0d);
-        writer.Write(1UL << 63);
-        var templates = PvsTemplates.Read(blob.ToArray())!;
-        var tick = new GameTick(17);
-        var states = new List<EntityState>();
-        foreach (var parent in new[] { 41, 43 })
-        {
-            var changes = new List<ComponentChange>
-            {
-                new(1, new MetaDataComponentState(null, null, "Panel", null), tick - 1),
-                new(2, new TransformComponentState(new Vector2(-0.5f), 0d, new NetEntity(parent), false, true), tick),
-                new(3, null, tick),
-            };
-            states.Add(new EntityState(new NetEntity(parent + 1), changes, tick, [1, 2, 3]));
-        }
-
-        var state = new GameState(tick - 2, tick, 0, states, Array.Empty<SessionState>(), new[] { new NetEntity(77) });
-        Assert.That(templates.Pack(state));
-        using var stream = new MemoryStream();
-        server.ResolveDependency<IRobustSerializer>().SerializeDirect(stream, state);
-        stream.Position = 0;
-        client.ResolveDependency<IRobustSerializer>().DeserializeDirect(stream, out GameState received);
-        templates.Expand(received);
-        Assert.That(received.EntityDeletions.Value.Single(), Is.EqualTo(new NetEntity(77)));
-        foreach (var entity in received.EntityStates.Value)
-        {
-            var changes = entity.ComponentChanges.Value.ToArray();
-            Assert.That(((MetaDataComponentState)changes[0].State!).PrototypeId, Is.EqualTo("Panel"));
-            var transform = (TransformComponentState)changes[1].State!;
-            Assert.That(transform.ParentID.Id, Is.EqualTo(entity.NetEntity.Id - 1));
-            Assert.That(transform.LocalPosition, Is.EqualTo(new Vector2(-0.5f)));
-            Assert.That(changes[2].NetID, Is.EqualTo(3));
-            Assert.That(entity.NetComponents, Is.EquivalentTo(new ushort[] { 1, 2, 3 }));
-        }
     }
 
     [Test]

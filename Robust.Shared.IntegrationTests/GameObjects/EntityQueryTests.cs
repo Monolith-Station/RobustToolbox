@@ -60,6 +60,32 @@ public sealed partial class EntityQueryTests : RobustIntegrationTest
         });
     }
 
+    // Mono Start
+    [Test]
+    public async Task DenseGettersRejectMissingComponent()
+    {
+        var server = StartServer();
+
+        await server.WaitIdleAsync();
+        await server.WaitAssertion(() =>
+        {
+            var entities = server.ResolveDependency<IEntityManager>();
+            var uid = entities.Spawn(null, MapCoordinates.Nullspace);
+            var query = entities.GetEntityQuery<TransformComponent>();
+            var transform = entities.GetComponent<TransformComponent>(uid);
+            Assert.That(query.GetComponent(uid), Is.SameAs(transform));
+            Assert.That(query.Get(uid).Comp, Is.SameAs(transform));
+
+            entities.DeleteEntity(uid);
+
+            Assert.That(query.TryComp(uid, out _), Is.False);
+            Assert.Throws<KeyNotFoundException>(() => entities.GetComponent<TransformComponent>(uid));
+            Assert.Throws<KeyNotFoundException>(() => query.GetComponent(uid));
+            Assert.Throws<KeyNotFoundException>(() => query.Get(uid));
+        });
+    }
+    // Mono End
+
     [RegisterComponent]
     public sealed partial class EntityQueryTestsAComponent : Component;
 

@@ -137,14 +137,22 @@ namespace Robust.Shared.Physics.Systems
 
             foreach (var proxy in _gridMoveBuffer)
             {
+                // Mono Start
+                if (!_xformQuery.TryComp(proxy.Entity, out var xform))
+                    continue;
+                // Mono End
+
                 moveBuffer.Add(proxy);
                 // If something is in our AABB then try grid traversal for it
-                _traversal.CheckTraverse((proxy.Entity, _xformQuery.GetComponent(proxy.Entity)));
+                _traversal.CheckTraverse((proxy.Entity, xform)); // Mono
             }
 
             foreach (var uid in _gridSundriesMoveBuffer)
             {
-                _traversal.CheckTraverse((uid, _xformQuery.GetComponent(uid)));
+                // Mono Start
+                if (_xformQuery.TryComp(uid, out var xform))
+                    _traversal.CheckTraverse((uid, xform));
+                // Mono End
             }
         }
 

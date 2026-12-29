@@ -16,10 +16,6 @@ using Robust.Shared.Physics.Components;
 using Robust.Shared.Physics.Dynamics;
 using Robust.Shared.Physics.Systems;
 using Robust.Shared.Serialization;
-// Mono Start
-using Robust.Shared.Network;
-using Robust.Shared.Timing;
-// Mono End
 
 namespace Robust.Shared.GameObjects
 {
@@ -32,11 +28,6 @@ namespace Robust.Shared.GameObjects
         [Dependency] private EntityQuery<PhysicsComponent> _bodyQuery = default!;
         [Dependency] private EntityQuery<FixturesComponent> _fixturesQuery = default!;
         [Dependency] private EntityQuery<TransformComponent> _xformQuery = default!;
-
-        // Mono Start
-        [Dependency] private INetManager _net = default!;
-        [Dependency] private IGameTiming _timing = default!;
-        // Mono End
 
         private bool _enabled;
         private float _fixtureEnlargement;
@@ -103,14 +94,11 @@ namespace Robust.Shared.GameObjects
             }
 
             _changedFixtures.Clear();
-            // Mono Start
-            var anyUpdated = removedChunks.Count != 0;
-            var history = _net.IsServer ? grid?.FixtureHistory : null;
-            // Mono End
+            var anyUpdated = removedChunks.Count != 0; // Mono
 
             foreach (var (chunk, rectangles) in mapChunks)
             {
-                if (!UpdateFixture(uid, chunk, rectangles, body, manager, xform, history)) // Mono
+                if (!UpdateFixture(uid, chunk, rectangles, body, manager, xform))
                     continue;
 
                 anyUpdated = true;
@@ -118,7 +106,6 @@ namespace Robust.Shared.GameObjects
                 foreach (var id in chunk.Fixtures)
                 {
                     _changedFixtures[id] = manager.Fixtures[id];
-                    history?.Add((_timing.CurTick, id)); // Mono
                 }
             }
 
@@ -129,11 +116,7 @@ namespace Robust.Shared.GameObjects
             }
 
             EntityManager.EventBus.RaiseLocalEvent(uid,new GridFixtureChangeEvent {NewFixtures = _changedFixtures}, true);
-            // Mono Start
-            _fixtures.FixtureUpdate(uid, dirty: history == null, manager: manager, body: body);
-            if (history != null)
-                DirtyField(uid, manager, nameof(FixturesComponent.Fixtures));
-            // Mono End
+            _fixtures.FixtureUpdate(uid, manager: manager, body: body);
 
             CheckSplit(uid, mapChunks, removedChunks, grid);
         }
@@ -143,7 +126,7 @@ namespace Robust.Shared.GameObjects
 
         internal virtual void CheckSplit(EntityUid gridEuid, MapChunk chunk, List<Box2i> rectangles, MapGridComponent? grid = null) {}
 
-        private bool UpdateFixture(EntityUid uid, MapChunk chunk, List<Box2i> rectangles, PhysicsComponent body, FixturesComponent manager, TransformComponent xform, List<(GameTick Tick, string Id)>? history) // Mono
+        private bool UpdateFixture(EntityUid uid, MapChunk chunk, List<Box2i> rectangles, PhysicsComponent body, FixturesComponent manager, TransformComponent xform)
         {
             var origin = chunk.Indices * chunk.ChunkSize;
 
@@ -184,7 +167,6 @@ namespace Robust.Shared.GameObjects
             foreach (var oldId in toRemove)
             {
                 chunk.Fixtures.Remove(oldId);
-                history?.Add((_timing.CurTick, oldId)); // Mono
 
                 if (manager.Fixtures.TryGetValue(oldId, out var fixture))
                     _fixtures.DestroyFixture(uid, oldId, fixture, false, body: body, manager: manager, xform: xform);

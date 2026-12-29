@@ -9,6 +9,7 @@ using Robust.Shared.Map.Components;
 using Robust.Shared.Maths;
 using Robust.Shared.Network;
 using Robust.Shared.Physics;
+using Robust.Shared.Physics.BroadPhase; // Mono
 using Robust.Shared.Physics.Collision;
 using Robust.Shared.Physics.Components;
 using Robust.Shared.Physics.Dynamics;
@@ -172,6 +173,14 @@ public sealed partial class EntityLookupSystem : EntitySystem
 
     private void OnBroadphaseShutdown(EntityUid uid, BroadphaseComponent component, ref ComponentShutdown args)
     {
+        // Mono Start
+        if (component.StaticTree is DynamicTreeBroadPhase statics)
+            statics.BoundsChanged = null;
+        if (component.DynamicTree is DynamicTreeBroadPhase dynamics)
+            dynamics.BoundsChanged = null;
+        RemoveGridProxy(component);
+        // Mono End
+
         var xform = _xformQuery.GetComponent(uid);
         ClearBroadphaseProxies(component.StaticTree);
         ClearBroadphaseProxies(component.DynamicTree);
@@ -245,6 +254,18 @@ public sealed partial class EntityLookupSystem : EntitySystem
         var xform = Transform(broadphase.Owner);
         _transform.InitializeMapUid(broadphase.Owner, xform);
 
+        // Mono Start
+        if (_gridQuery.HasComp(broadphase.Owner) && !_mapQuery.HasComp(broadphase.Owner))
+        {
+            void Refresh() => UpdateGridProxy(broadphase, xform);
+            if (broadphase.Comp.StaticTree is DynamicTreeBroadPhase statics)
+                statics.BoundsChanged = Refresh;
+            if (broadphase.Comp.DynamicTree is DynamicTreeBroadPhase dynamics)
+                dynamics.BoundsChanged = Refresh;
+            Refresh();
+        }
+        // Mono End
+
         // If in broadphase then skip this for now because no physicsmap to init physics entities properly
         // This mainly happens in replays or otherwise spawning grids in nullspace. PhysicsMap is getting dumped in box2c anyway
         if (xform.MapUid == null)
@@ -258,6 +279,38 @@ public sealed partial class EntityLookupSystem : EntitySystem
                 InitializeChild(child, ent);
         }
     }
+
+    // Mono Start
+    private static void RemoveGridProxy(BroadphaseComponent grid)
+    {
+        if (grid.ParentTree == null)
+            return;
+
+        grid.ParentTree.DestroyProxy(grid.MapProxy);
+        grid.ParentTree = null;
+        grid.MapProxy = DynamicTree.Proxy.Free;
+    }
+
+    private void UpdateGridProxy(Entity<BroadphaseComponent> grid, TransformComponent xform)
+    {
+        if (grid.Comp.FixtureBounds is not { } local || !TryComp<GridTreeComponent>(xform.MapUid, out var map))
+        {
+            RemoveGridProxy(grid.Comp);
+            return;
+        }
+
+        var world = _transform.GetWorldMatrix(xform).TransformBox(local);
+        var tree = map.FixtureTree;
+        if (grid.Comp.ParentTree != tree)
+        {
+            RemoveGridProxy(grid.Comp);
+            grid.Comp.MapProxy = tree.CreateProxy(world, uint.MaxValue, grid);
+            grid.Comp.ParentTree = tree;
+        }
+        else if (tree.GetFatAabb(grid.Comp.MapProxy) != world)
+            tree.MoveProxy(grid.Comp.MapProxy, world);
+    }
+    // Mono End
 
     private void InitializeChild(
         EntityUid child,
@@ -573,6 +626,10 @@ public sealed partial class EntityLookupSystem : EntitySystem
                 OnGridChangedMap(args);
             }
 
+            // Mono Start
+            if (args.Component.MapUid != args.Sender && _broadQuery.TryComp(args.Sender, out var grid))
+                UpdateGridProxy((args.Sender, grid), args.Component);
+            // Mono End
             return;
         }
         DebugTools.Assert(!_gridQuery.HasComp(args.Sender));

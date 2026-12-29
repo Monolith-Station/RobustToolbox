@@ -31,6 +31,22 @@ public readonly record struct FixtureQueryArgs(
 
 public sealed partial class EntityLookupSystem
 {
+    // Mono Start
+    internal delegate bool GridBroadphaseCallback<TState>(Entity<BroadphaseComponent> grid, ref TState state);
+
+    internal void QueryGridBroadphases<TState>(EntityUid map, Box2 bounds, ref TState state, GridBroadphaseCallback<TState> callback)
+    {
+        if (!TryComp<GridTreeComponent>(map, out var grids))
+            return;
+
+        var query = (grids.FixtureTree, callback, state);
+        grids.FixtureTree.Query(ref query, static (ref (B2DynamicTree<Entity<BroadphaseComponent>> tree,
+            GridBroadphaseCallback<TState> callback, TState state) q, DynamicTree.Proxy proxy) =>
+            q.callback(q.tree.GetUserData(proxy), ref q.state), bounds);
+        state = query.state;
+    }
+    // Mono End
+
     /// <summary>
     /// Gets fixtures intersecting the specified world AABB.
     /// </summary>
@@ -169,9 +185,12 @@ public sealed partial class EntityLookupSystem
             this,
             _physics);
 
-        _map.FindGridsIntersecting(mapId, worldAABB, ref queryState,
-            static (EntityUid uid, MapGridComponent grid, ref GridFixtureQueryState<TState, TShape, TCallback> state) =>
+        // Mono Start
+        var mapUid = _map.GetMapOrInvalid(mapId);
+        QueryGridBroadphases(mapUid, worldAABB, ref queryState,
+            static (Entity<BroadphaseComponent> grid, ref GridFixtureQueryState<TState, TShape, TCallback> state) =>
             {
+                var uid = grid.Owner;
                 var localTransform = state.Physics.GetRelativePhysicsTransform(state.Transform, uid);
                 var result = state.Lookup.ForEachLocalFixtureIntersecting(
                     uid,
@@ -180,20 +199,21 @@ public sealed partial class EntityLookupSystem
                     localTransform,
                     ref state.State,
                     state.Callback,
-                    state.Query);
+                    state.Query,
+                    grid.Comp);
 
                 if (!result)
                     state.Continue = false;
 
                 return result;
-            }, approx: true, includeMap: false);
+            });
+        // Mono End
 
         state = queryState.State;
 
         if (!queryState.Continue)
             return false;
 
-        var mapUid = _map.GetMapOrInvalid(mapId);
         var mapTransform = _physics.GetRelativePhysicsTransform(shapeTransform, mapUid);
         return ForEachLocalFixtureIntersecting(
             mapUid,

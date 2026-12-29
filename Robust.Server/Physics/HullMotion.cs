@@ -63,6 +63,14 @@ internal struct HullMotion
     private float AngularReach(Box2 box) => Turn == 0 ? 0 :
         MathF.Abs(Turn) * Vector2.Max(Vector2.Abs(box.BottomLeft - Pivot), Vector2.Abs(box.TopRight - Pivot)).Length();
 
+    public float FixtureReach(Box2? local)
+    {
+        var reach = Reach / (1 - From);
+        if (Turn != 0 && local is { } bounds)
+            reach = MathF.Max(reach, Travel.Length() + AngularReach(bounds));
+        return reach * (Stop - From);
+    }
+
     public Box2 WorldBounds(Box2 local)
     {
         var first = TransformBox(local, Start, false);

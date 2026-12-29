@@ -9,6 +9,7 @@ using Robust.Shared.Maths;
 using Robust.Shared.Physics;
 using Robust.Shared.Physics.Collision.Shapes;
 using Robust.Shared.Physics.Components;
+using Robust.Shared.Physics.Events;
 using Robust.Shared.Physics.Systems;
 using Robust.UnitTesting;
 using Is = Robust.UnitTesting.Is;
@@ -84,6 +85,102 @@ public sealed class SweptCollisionTest : RobustIntegrationTest
             var contacts = physics.GetContacts((target, em.GetComponent<FixturesComponent>(target)));
             Assert.That(contacts.MoveNext(out var contact));
             Assert.That(contact!.IsTouching);
+        });
+    }
+
+    [TestCase(0)]
+    [TestCase(5)]
+    public async Task ShieldBeyondTiles(int halfSpan)
+    {
+        var server = StartServer(new ServerIntegrationOptions { Pool = false });
+        await server.WaitIdleAsync();
+        await server.WaitAssertion(() =>
+        {
+            server.CfgMan.SetCVar(CVars.NetTickrate, 20);
+            var em = server.EntMan;
+            var maps = server.System<SharedMapSystem>();
+            var map = maps.CreateMap(out var id);
+            var transform = server.System<SharedTransformSystem>();
+            var physics = server.System<SharedPhysicsSystem>();
+            var trace = server.System<ShieldSweepTestSystem>();
+            trace.Sweep = new Sweep(em);
+            var expected = new Dictionary<EntityUid, EntityUid>();
+            var radius = halfSpan + 25.5f;
+            foreach (var speed in new[] { 80, 85, 90 })
+            foreach (var muzzle in new[] { 100, 192, 300 })
+            foreach (var box in new[] { false, true })
+            foreach (var y in halfSpan == 0 ? new[] { 0, 10, 20, 28 } : new[] { 0, 12, 20, 34 })
+            {
+                var origin = new Vector2(expected.Count % 12 * 200, expected.Count / 12 * 100);
+                var grid = maps.CreateGridEntity(id);
+                for (var i = -halfSpan; i <= halfSpan; i++)
+                {
+                    maps.SetTile(grid, new Vector2i(i, 0), new Tile(1));
+                    maps.SetTile(grid, new Vector2i(0, i), new Tile(1));
+                }
+
+                physics.SetBodyType(grid, BodyType.Dynamic);
+                transform.SetLocalPosition(grid, origin - new Vector2(0.5f));
+                physics.SetLinearDamping(grid, em.GetComponent<PhysicsComponent>(grid), 0);
+                physics.SetLinearVelocity(grid, new Vector2(-speed, 0));
+                var shield = new PolygonShape();
+                shield.Set(Enumerable.Range(0, 6).Select(i => radius * new Vector2(MathF.Cos(i * MathF.PI / 3), MathF.Sin(i * MathF.PI / 3))).ToList());
+                var target = Spawn(em, grid, new Vector2(0.5f), "shield", shield, true, 1, 2);
+                var hull = new PolygonShape();
+                hull.SetAsBox(0.49f, 0.49f);
+                Spawn(em, grid, new Vector2(0.5f), "armor", hull, true, 1, 2);
+                var polygon = new PolygonShape();
+                polygon.SetAsBox(0.15f, 0.15f);
+                var shot = Spawn(em, map, origin + new Vector2(-43, y), "shot", box ? polygon : new PhysShapeCircle(0.05f), false, 2, 1);
+                physics.SetLinearDamping(shot, em.GetComponent<PhysicsComponent>(shot), 0);
+                physics.SetLinearVelocity(shot, new Vector2(muzzle + speed, 0));
+                expected.Add(shot, y > radius ? EntityUid.Invalid : target);
+            }
+
+            for (var tick = 0; tick < 7; tick++)
+                physics.Update(1f / 20);
+
+            Assert.That(trace.Steps, Is.EqualTo(21));
+            Assert.That(expected.Count(pair => trace.FirstHit.GetValueOrDefault(pair.Key) != pair.Value), Is.Zero);
+        });
+    }
+
+    [Test]
+    public async Task RotatingOverhang()
+    {
+        var server = StartServer(new ServerIntegrationOptions { Pool = false });
+        await server.WaitIdleAsync();
+        await server.WaitAssertion(() =>
+        {
+            server.CfgMan.SetCVar(CVars.NetTickrate, 60);
+            var em = server.EntMan;
+            var maps = server.System<SharedMapSystem>();
+            var map = maps.CreateMap(out var id);
+            var transform = server.System<SharedTransformSystem>();
+            var physics = server.System<SharedPhysicsSystem>();
+            var grid = maps.CreateGridEntity(id);
+            maps.SetTile(grid, Vector2i.Zero, new Tile(1));
+            physics.SetBodyType(grid, BodyType.Dynamic);
+            physics.SetFixedRotation(grid, false);
+            var body = em.GetComponent<PhysicsComponent>(grid);
+            physics.SetAngularDamping(grid, body, 0);
+            var center = new Vector2(25.5f, 0.5f);
+            var target = Spawn(em, grid, new Vector2(0.5f), "shield", new PhysShapeCircle(0.12f, new Vector2(25, 0)), true);
+            var angle = new Angle(-0.05);
+            transform.SetLocalRotation(grid, angle);
+            transform.SetLocalPosition(grid, body.LocalCenter - angle.RotateVec(body.LocalCenter));
+            physics.SetAngularVelocity(grid, 6);
+            var shot = Spawn(em, map, center, "shot", new PhysShapeCircle(0.05f), false);
+            var sweep = new Sweep(em);
+            sweep.BeforeSolve(1f / 60);
+            physics.Update(1f / 60);
+            Assert.That(transform.GetWorldRotation(grid).Reduced().Theta, Is.EqualTo(0.05).Within(0.001));
+            var end = Vector2.Transform(center, transform.GetWorldMatrix(grid));
+            Assert.That(Vector2.Distance(transform.GetWorldPosition(shot), end), Is.GreaterThan(1));
+            sweep.AfterSolve(1f / 60);
+            Assert.That(Vector2.Distance(transform.GetWorldPosition(shot), end), Is.InRange(0.15f, 0.17f));
+            physics.Update(1f / 60);
+            Assert.That(physics.GetTouchingContacts((target, em.GetComponent<FixturesComponent>(target))), Is.EqualTo(1));
         });
     }
 
@@ -333,6 +430,38 @@ public sealed class SweptCollisionTest : RobustIntegrationTest
             sweep.AfterSolve(1f / 60);
             Assert.That(transform.GetWorldPosition(shot), Is.EqualTo(end));
         });
+    }
+}
+
+public sealed partial class ShieldSweepTestSystem : EntitySystem
+{
+    public SweptCollision<MetaDataComponent>? Sweep;
+    public Dictionary<EntityUid, EntityUid> FirstHit = new();
+    public int Steps;
+
+    public override void Initialize()
+    {
+        base.Initialize();
+        SubscribeLocalEvent<PhysicsUpdateBeforeSolveEvent>(Before);
+        SubscribeLocalEvent<PhysicsUpdateAfterSolveEvent>(After);
+        SubscribeLocalEvent<PhysicsComponent, StartCollideEvent>(OnHit);
+    }
+
+    private void Before(ref PhysicsUpdateBeforeSolveEvent ev)
+    {
+        if (Sweep == null)
+            return;
+
+        Steps++;
+        Sweep.BeforeSolve(ev.DeltaTime);
+    }
+
+    private void After(ref PhysicsUpdateAfterSolveEvent ev) => Sweep?.AfterSolve(ev.DeltaTime);
+
+    private void OnHit(EntityUid uid, PhysicsComponent component, ref StartCollideEvent ev)
+    {
+        if (Sweep != null && ev.OurFixtureId == "shot" && ev.OtherFixtureId is "shield" or "armor")
+            FirstHit.TryAdd(uid, ev.OtherEntity);
     }
 }
 // Mono End

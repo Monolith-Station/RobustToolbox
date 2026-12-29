@@ -26,6 +26,20 @@ public sealed class DynamicTreeBroadPhase : IBroadPhase
         return proxy.AABB;
     }
 
+    // Mono Start
+    internal System.Action? BoundsChanged;
+    private Box2? _lastBounds;
+
+    private void UpdateBounds()
+    {
+        if (BoundsChanged == null || _lastBounds == _tree.RootBounds)
+            return;
+
+        _lastBounds = _tree.RootBounds;
+        BoundsChanged();
+    }
+    // Mono End
+
     public int Count => _tree.NodeCount;
     public B2DynamicTree<FixtureProxy> Tree => _tree;
 
@@ -37,17 +51,20 @@ public sealed class DynamicTreeBroadPhase : IBroadPhase
     public DynamicTree.Proxy AddProxy(ref FixtureProxy proxy)
     {
         var proxyId = _tree.CreateProxy(proxy.AABB, uint.MaxValue, proxy);
+        UpdateBounds(); // Mono
         return proxyId;
     }
 
     public void MoveProxy(DynamicTree.Proxy proxy, in Box2 aabb)
     {
         _tree.MoveProxy(proxy, in aabb);
+        UpdateBounds(); // Mono
     }
 
     public void RemoveProxy(DynamicTree.Proxy proxy)
     {
         _tree.DestroyProxy(proxy);
+        UpdateBounds(); // Mono
     }
 
     public FixtureProxy? GetProxy(DynamicTree.Proxy proxy)

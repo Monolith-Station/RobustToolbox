@@ -53,7 +53,6 @@ namespace Robust.Shared.Physics.Systems
             {
                 System = this,
                 TransformSys = EntityManager.System<SharedTransformSystem>(),
-                MapSys = _map,
                 // TODO: EntityManager one isn't ready yet?
                 XformQuery = GetEntityQuery<TransformComponent>(),
             };
@@ -118,11 +117,18 @@ namespace Robust.Shared.Physics.Systems
                     continue;
 
                 var worldAABB = _transform.GetWorldMatrix(xform).TransformBox(grid.LocalAABB);
-                var enlargedAABB = worldAABB.Enlarged(GetBroadphaseExpand(_physicsQuery.GetComponent(gridUid), _frameTime));
+                // Mono Start
+                var expand = GetBroadphaseExpand(_physicsQuery.GetComponent(gridUid), _frameTime);
+                var enlargedAABB = worldAABB.Enlarged(expand);
                 var state = (moveBuffer, _gridMoveBuffer);
+                if (_broadphaseQuery.TryComp(gridUid, out var gridBroadphase) && gridBroadphase.ParentTree is { } tree &&
+                    tree.GetFatAabb(gridBroadphase.MapProxy) is { } fixtureBounds)
+                    worldAABB = worldAABB.Union(fixtureBounds);
 
-                QueryMapBroadphase(mapBroadphase.DynamicTree, ref state, enlargedAABB);
-                QueryMapBroadphase(mapBroadphase.StaticTree, ref state, enlargedAABB);
+                var contactBounds = worldAABB.Enlarged(expand);
+                QueryMapBroadphase(mapBroadphase.DynamicTree, ref state, contactBounds);
+                QueryMapBroadphase(mapBroadphase.StaticTree, ref state, contactBounds);
+                // Mono End
 
                 var sundriesState = _gridSundriesMoveBuffer;
                 QueryMapSundries(mapBroadphase.SundriesTree, ref sundriesState, enlargedAABB);
@@ -635,35 +641,26 @@ namespace Robust.Shared.Physics.Systems
 
         internal void GetBroadphases(MapId mapId, Box2 aabb, BroadphaseCallback callback)
         {
-            var internalState = (callback, _broadphaseQuery);
-
             if (!_map.TryGetMap(mapId, out var map))
                 return;
 
             if (_broadphaseQuery.TryGetComponent(map.Value, out var mapBroadphase))
                 callback((map.Value, mapBroadphase));
 
-            _map.FindGridsIntersecting(map.Value,
-                aabb,
-                ref internalState,
-                static (
-                    EntityUid uid,
-                    MapGridComponent _,
-                    ref (BroadphaseCallback callback, EntityQuery<BroadphaseComponent> _broadphaseQuery) tuple) =>
+            // Approx because we don't really need accurate checks for these most of the time.
+            // Mono Start
+            _lookup.QueryGridBroadphases(map.Value, aabb, ref callback,
+                static (Entity<BroadphaseComponent> grid, ref BroadphaseCallback callback) =>
                 {
-                    if (tuple._broadphaseQuery.TryComp(uid, out var broadphase))
-                        tuple.callback((uid, broadphase));
-
+                    callback(grid);
                     return true;
-                },
-                // Approx because we don't really need accurate checks for these most of the time.
-                approx: true,
-                includeMap: false);
+                });
+            // Mono End
         }
 
         internal void GetBroadphases<TState>(MapId mapId, Box2 aabb, ref TState state, BroadphaseCallback<TState> callback)
         {
-            var internalState = (state, callback, _broadphaseQuery);
+            var internalState = (state, callback); // Mono
 
             if (!_map.TryGetMap(mapId, out var map))
                 return;
@@ -672,21 +669,15 @@ namespace Robust.Shared.Physics.Systems
             if (_broadphaseQuery.TryGetComponent(map.Value, out var mapBroadphase))
                 callback((map.Value, mapBroadphase), ref internalState.state);
 
-            _map.FindGridsIntersecting(map.Value,
-                aabb,
-                ref internalState,
-                static (
-                    EntityUid uid,
-                    MapGridComponent _,
-                    ref (TState state, BroadphaseCallback<TState> callback, EntityQuery<BroadphaseComponent> _broadphaseQuery) tuple) =>
+            // Approx because we don't really need accurate checks for these most of the time.
+            // Mono Start
+            _lookup.QueryGridBroadphases(map.Value, aabb, ref internalState,
+                static (Entity<BroadphaseComponent> grid, ref (TState state, BroadphaseCallback<TState> callback) tuple) =>
                 {
-                    if (tuple._broadphaseQuery.TryComp(uid, out var broadphase))
-                        tuple.callback((uid, broadphase), ref tuple.state);
+                    tuple.callback(grid, ref tuple.state);
                     return true;
-                },
-                // Approx because we don't really need accurate checks for these most of the time.
-                approx: true,
-                includeMap: false);
+                });
+            // Mono End
 
             state = internalState.state;
         }
@@ -699,7 +690,6 @@ namespace Robust.Shared.Physics.Systems
         {
             public SharedBroadphaseSystem System = default!;
             public SharedTransformSystem TransformSys = default!;
-            public SharedMapSystem MapSys = default!;
 
             public EntityQuery<TransformComponent> XformQuery;
 
@@ -729,19 +719,19 @@ namespace Robust.Shared.Physics.Systems
                 var state = (System, proxy, worldAABB, Pairs);
 
                 // Get every broadphase we may be intersecting.
-                MapSys.FindGridsIntersecting(mapUid, worldAABB.Enlarged(broadphaseExpand), ref state,
-                    static (EntityUid uid, MapGridComponent _, ref (
+                // Mono Start
+                System._lookup.QueryGridBroadphases(mapUid, worldAABB.Enlarged(broadphaseExpand), ref state,
+                    static (Entity<BroadphaseComponent> grid, ref (
                         SharedBroadphaseSystem system,
                         FixtureProxy proxy,
                         Box2 worldAABB,
                         List<(FixtureProxy, FixtureProxy, PairFlag)> pairBuffer) tuple) =>
                     {
                         ref var buffer = ref tuple.pairBuffer;
-                        tuple.system.FindPairs(tuple.proxy, tuple.worldAABB, uid, buffer);
+                        tuple.system.FindPairs(tuple.proxy, tuple.worldAABB, grid.Owner, buffer);
                         return true;
-                    },
-                    approx: true,
-                    includeMap: false);
+                    });
+                // Mono End
 
                 // Struct ref moment, I have no idea what's fastest.
                 System.FindPairs(proxy, worldAABB, mapUid, Pairs);

@@ -145,11 +145,15 @@ public abstract class SweptCollision<T> where T : Component
 
     private void TrackGrid(EntityUid uid, MapId map, in HullMotion path, Pose after)
     {
-        var drift = path.Reach;
+        Box2? local = null;
+        if ((path.Turn != 0 || path.History != null) && _entities.TryGetComponent(uid, out BroadphaseComponent? grid))
+            local = grid.FixtureBounds;
+
+        var drift = path.FixtureReach(local);
         if (path.History is { } history)
         {
             foreach (var part in history)
-                drift += part.Reach * ((part.Stop - part.From) / (1 - part.From));
+                drift += part.FixtureReach(local);
         }
         if (drift == 0)
             return;

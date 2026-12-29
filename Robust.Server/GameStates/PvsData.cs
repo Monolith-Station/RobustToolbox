@@ -69,6 +69,7 @@ internal sealed class PvsSession(ICommonSession session, ResizableMemoryRegion<P
 
     // Mono Start
     public HashSet<EntityUid> VisibleGrids = new();
+    public Dictionary<EntityUid, GameTick> KnownGridRoots = new();
     public List<EntityUid> GridAttachments = new();
     // Mono End
 

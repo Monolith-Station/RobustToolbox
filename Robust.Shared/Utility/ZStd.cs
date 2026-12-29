@@ -106,12 +106,43 @@ internal sealed class ZStdException : Exception
     }
 }
 
+// Mono Start
+internal sealed unsafe class ZStdCompressionDictionary : SafeHandle
+{
+    internal int Level { get; }
+    private long _bytes;
+    public override bool IsInvalid => handle == IntPtr.Zero;
+
+    internal ZStdCompressionDictionary(ReadOnlySpan<byte> prefix, int level) : base(IntPtr.Zero, true)
+    {
+        Level = level;
+        fixed (byte* data = prefix)
+        {
+            var dictionary = ZSTD_createCDict(data, (nuint)prefix.Length, level);
+            if (dictionary == null)
+                throw new OutOfMemoryException();
+            SetHandle((IntPtr)dictionary);
+            _bytes = (long)ZSTD_sizeof_CDict(dictionary);
+            GC.AddMemoryPressure(_bytes);
+        }
+    }
+
+    protected override bool ReleaseHandle()
+    {
+        ZSTD_freeCDict((ZSTD_CDict*)handle);
+        GC.RemoveMemoryPressure(_bytes);
+        return true;
+    }
+}
+// Mono End
+
 public sealed unsafe class ZStdCompressionContext : IDisposable
 {
     // Native contexts aren't thread safe, and must not be freed while in use.
     private readonly object _lock = new();
 
     public ZSTD_CCtx* Context { get; private set; }
+    internal int Level { get; private set; } = ZSTD_CLEVEL_DEFAULT; // Mono
 
     private bool Disposed => Context == null;
 
@@ -126,7 +157,11 @@ public sealed unsafe class ZStdCompressionContext : IDisposable
         {
             CheckDisposed();
 
-            ZSTD_CCtx_setParameter(Context, parameter, value);
+            // Mono Start
+            var result = ZSTD_CCtx_setParameter(Context, parameter, value);
+            if (parameter == ZSTD_cParameter.ZSTD_c_compressionLevel && ZSTD_isError(result) == 0)
+                Level = value;
+            // Mono End
         }
     }
 
@@ -149,23 +184,74 @@ public sealed unsafe class ZStdCompressionContext : IDisposable
         }
     }
 
+    // Mono Start
     public int Compress2(Span<byte> destination, ReadOnlySpan<byte> source)
+        => CompressWithPrefix(destination, source, default);
+
+    internal int CompressWithPrefix(Span<byte> destination, ReadOnlySpan<byte> source, ReadOnlySpan<byte> prefix,
+        ZStdCompressionDictionary? prepared = null)
     {
         lock (_lock)
         fixed (byte* dst = destination)
         fixed (byte* src = source)
+        fixed (byte* dictionary = prefix)
         {
             CheckDisposed();
+            var held = false;
+            try
+            {
+                if (prepared != null)
+                {
+                    prepared.DangerousAddRef(ref held);
+                    ZStdException.ThrowIfError(ZSTD_CCtx_refCDict(Context, (ZSTD_CDict*)prepared.DangerousGetHandle()));
+                }
+                else if (!prefix.IsEmpty)
+                    ZStdException.ThrowIfError(ZSTD_CCtx_refPrefix(Context, dictionary, (nuint)prefix.Length));
 
-            var ret = ZSTD_compress2(
-                Context,
-                dst, (nuint)destination.Length,
-                src, (nuint)source.Length);
-
-            ZStdException.ThrowIfError(ret);
-            return (int)ret;
+                var size = ZSTD_compress2(Context, dst, (nuint)destination.Length, src, (nuint)source.Length);
+                if (ZSTD_isError(size) != 0)
+                {
+                    ZSTD_CCtx_reset(Context, ZSTD_ResetDirective.ZSTD_reset_session_only);
+                    throw ZStdException.FromCode(size);
+                }
+                return (int)size;
+            }
+            finally
+            {
+                if (held)
+                {
+                    var reset = ZSTD_CCtx_refCDict(Context, null);
+                    prepared!.DangerousRelease();
+                    ZStdException.ThrowIfError(reset);
+                }
+            }
         }
     }
+
+    internal static void DecompressWithPrefix(Span<byte> destination, ReadOnlySpan<byte> source, ReadOnlySpan<byte> prefix)
+    {
+        var context = ZSTD_createDCtx();
+        if (context == null)
+            throw new OutOfMemoryException();
+        try
+        {
+            fixed (byte* dst = destination)
+            fixed (byte* src = source)
+            fixed (byte* dictionary = prefix)
+            {
+                var size = ZSTD_decompress_usingDict(context, dst, (nuint)destination.Length, src, (nuint)source.Length,
+                    dictionary, (nuint)prefix.Length);
+                ZStdException.ThrowIfError(size);
+                if (size != (nuint)destination.Length)
+                    throw new InvalidDataException();
+            }
+        }
+        finally
+        {
+            ZSTD_freeDCtx(context);
+        }
+    }
+    // Mono End
 
     internal nuint CompressStream(ZSTD_outBuffer* output, ZSTD_inBuffer* input, ZSTD_EndDirective directive)
     {

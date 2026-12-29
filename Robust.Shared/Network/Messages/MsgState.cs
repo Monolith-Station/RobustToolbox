@@ -42,6 +42,9 @@ namespace Robust.Shared.Network.Messages
 
         internal DeliveryHint Hint;
         internal bool Accepted;
+        internal StateBaseline Baseline;
+        internal bool Packed;
+        internal bool Fresh;
         // Mono End
 
         public override int EstimateBufferSize()
@@ -94,39 +97,43 @@ namespace Robust.Shared.Network.Messages
                     Array.Empty<EntityState>(), Array.Empty<SessionState>(), Array.Empty<NetEntity>());
                 return;
             }
-            // Mono End
+            ushort flags = 0;
+            if (uncompressedLength < 0)
+            {
+                uncompressedLength = checked(-uncompressedLength);
+                flags = buffer.ReadUInt16();
+                Baseline = StateBaseline.For(MsgChannel);
+            }
             var compressedLength = buffer.ReadVariableInt32();
-            MemoryStream finalStream;
+            if (compressedLength < 0 || (buffer.Position & 7) != 0)
+                throw new InvalidDataException();
+            buffer.AssertAtLeastSize(compressedLength == 0 ? uncompressedLength : compressedLength);
+            using var finalStream = RobustMemoryManager.GetMemoryStream(uncompressedLength);
 
             // State is compressed.
             if (compressedLength > 0)
             {
-                buffer.AssertAtLeastSize(compressedLength);
-                var stream = RobustMemoryManager.GetMemoryStream(compressedLength);
-                buffer.ReadAlignedMemory(stream, compressedLength);
-
-                using var decompressStream = new ZStdDecompressStream(stream);
-                finalStream = RobustMemoryManager.GetMemoryStream(uncompressedLength);
                 finalStream.SetLength(uncompressedLength);
-                decompressStream.CopyTo(finalStream, uncompressedLength);
-                finalStream.Position = 0;
+                var prefix = (flags & StateBaseline.PrefixMask) != 0 ? Baseline.Prefix(flags) : default;
+                ZStdCompressionContext.DecompressWithPrefix(finalStream.AsSpan(),
+                    buffer.Data.AsSpan(buffer.PositionInBytes, compressedLength), prefix);
+                buffer.Position += compressedLength * 8;
             }
             // State is uncompressed.
             else
             {
-                buffer.AssertAtLeastSize(uncompressedLength);
-                finalStream = RobustMemoryManager.GetMemoryStream(uncompressedLength);
                 buffer.ReadAlignedMemory(finalStream, uncompressedLength);
             }
 
-            try
+            serializer.DeserializeDirect(finalStream, out State);
+            if ((flags & StateBaseline.TemplateFlag) != 0)
             {
-                serializer.DeserializeDirect(finalStream, out State);
+                var templates = ((RobustSerializer)serializer).Templates.Value ?? throw new InvalidDataException();
+                templates.Expand(State);
             }
-            finally
-            {
-                finalStream.Dispose();
-            }
+            if ((flags & StateBaseline.SeedMask) != 0)
+                Baseline.Received(flags, finalStream.AsSpan());
+            // Mono End
 
             State.PayloadSize = uncompressedLength;
         }
@@ -145,8 +152,13 @@ namespace Robust.Shared.Network.Messages
                 MsgSize = buffer.LengthBytes;
                 return;
             }
+            ushort flags = Packed ? StateBaseline.TemplateFlag : (ushort)0;
+            if (Baseline != null && StateStream.Length >= StateBaseline.MinFrameBytes)
+                flags |= Baseline.Prepare(StateStream.AsSpan(), Fresh);
+            buffer.WriteVariableInt32(flags == 0 ? (int)StateStream.Length : -(int)StateStream.Length);
+            if (flags != 0)
+                buffer.Write(flags);
             // Mono End
-            buffer.WriteVariableInt32((int)StateStream.Length);
 
             // We compress the state.
             if (StateStream.Length > CompressionThreshold)
@@ -157,7 +169,9 @@ namespace Robust.Shared.Network.Messages
                 // Mono Start
                 try
                 {
-                    var length = CompressionContext.Compress2(buf, StateStream.AsSpan());
+                    var length = (flags & StateBaseline.PrefixMask) == 0
+                        ? CompressionContext.Compress2(buf, StateStream.AsSpan())
+                        : Baseline.Compress(CompressionContext, buf, StateStream.AsSpan(), flags);
                     if (length + VariableInt32Size(length) < StateStream.Length + 1)
                     {
                         buffer.WriteVariableInt32(length);

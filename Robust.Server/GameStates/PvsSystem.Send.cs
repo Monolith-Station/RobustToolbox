@@ -48,6 +48,9 @@ internal sealed partial class PvsSystem
                 // Mono Start
                 State = data.EmptyState,
                 Hint = data.DeliveryHint,
+                Baseline = data.Baseline,
+                Packed = data.Packed,
+                Fresh = data.Budget.NewCount >= 8,
                 // Mono End
                 ForceSendReliably = data.ForceSendReliably,
                 CompressionContext = ctx

@@ -400,7 +400,7 @@ namespace Robust.Client.GameStates
             // applied a state containing entity-creation information, which it would then no longer send to us when
             // we re-encounter this entity
             if (_processor.AddNewState(message.State))
-                AckGameState(message.State.ToSequence);
+                AckGameState(message.State.ToSequence, message.MsgChannel); // Mono
         }
 
         public void UpdateFullRep(GameState state, bool cloneDelta = false)
@@ -951,10 +951,12 @@ namespace Robust.Client.GameStates
             _created.Clear();
         }
 
-        private void AckGameState(GameTick sequence)
+        // Mono Start
+        private void AckGameState(GameTick sequence, INetChannel channel)
         {
-            _network.ClientSendMessage(new MsgStateAck() { Sequence = sequence });
+            _network.ClientSendMessage(new MsgStateAck { Sequence = sequence, MsgChannel = channel });
         }
+        // Mono End
 
         public IEnumerable<NetEntity> ApplyGameState(GameState curState, GameState? nextState)
         {

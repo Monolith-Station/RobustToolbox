@@ -58,11 +58,9 @@ namespace Robust.Shared.GameObjects
     internal sealed class UserInterfaceActorsDeltaState : IComponentDeltaState<UserInterfaceComponentState>
     {
         public Dictionary<Enum, List<NetEntity>> Actors = new();
-        public Dictionary<Enum, BoundUserInterfaceState> States = new(); // Mono
 
         public void ApplyToFullState(UserInterfaceComponentState fullState)
         {
-            fullState.States = new(States); // Mono
             fullState.Actors.Clear();
 
             foreach (var (key, value) in Actors)
@@ -75,7 +73,7 @@ namespace Robust.Shared.GameObjects
         {
             var newState = new UserInterfaceComponentState(
                 new Dictionary<Enum, List<NetEntity>>(Actors),
-                new(States), // Mono
+                new(fullState.States),
                 new(fullState.Data));
 
             return newState;

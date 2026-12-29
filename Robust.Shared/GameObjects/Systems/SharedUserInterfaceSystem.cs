@@ -310,35 +310,21 @@ public abstract partial class SharedUserInterfaceSystem : EntitySystem
         {
             var aspects = EntityManager.GetModifiedAspects(ent.Comp, args.FromTick);
 
-            switch (aspects)
+            // Mono Start
+            // Stock actor deltas cannot carry the newly visible states or clear them on close.
+            // Send a viewer-filtered full state whenever actors change.
+            if (aspects == 1 << 2)
             {
-                case >= DeltaAspect.Unclassified:
-                    break;
-                // Mono Start
-                case 1 << 0:
-                case (1 << 0) | (1 << 2):
+                if (!args.ReplayState && (args.Player.AttachedEntity is not { } player || !IsViewer(ent.Comp, player)))
                 {
-                    var state = new UserInterfaceActorsDeltaState { States = GetVisibleStates(ent.Comp, ref args) };
-                    // Mono End
-                    AddActors(ent, state.Actors, ref args);
-
-                    args.State = state;
+                    args.SkipDelta = true;
                     return;
                 }
-                case 1 << 2:
-                {
-                    // Mono Start
-                    if (!args.ReplayState && (args.Player.AttachedEntity is not { } player || !IsViewer(ent.Comp, player)))
-                    {
-                        args.SkipDelta = true;
-                        return;
-                    }
 
-                    args.State = new UserInterfaceStatesDeltaState { States = GetVisibleStates(ent.Comp, ref args) };
-                    // Mono End
-                    return;
-                }
+                args.State = new UserInterfaceStatesDeltaState { States = GetVisibleStates(ent.Comp, ref args) };
+                return;
             }
+            // Mono End
         }
 
         var actors = new Dictionary<Enum, List<NetEntity>>();
@@ -426,7 +412,6 @@ public abstract partial class SharedUserInterfaceSystem : EntitySystem
         else if (args.Current is UserInterfaceActorsDeltaState actorDelta)
         {
             stateActors = actorDelta.Actors;
-            stateStates = actorDelta.States; // Mono
         }
         else if (args.Current is UserInterfaceStatesDeltaState stateDelta)
         {

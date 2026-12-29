@@ -46,7 +46,6 @@ internal sealed partial class PvsSystem
             {
                 StateStream = stateStream,
                 // Mono Start
-                State = data.EmptyState,
                 Hint = data.DeliveryHint,
                 // Mono End
                 ForceSendReliably = data.ForceSendReliably,

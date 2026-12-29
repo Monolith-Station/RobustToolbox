@@ -63,7 +63,9 @@ public sealed class GridInterestTest : RobustIntegrationTest
         {
             maps.SetTile(grid, Vector2i.One, tile);
             var manager = em.GetComponent<FixturesComponent>(grid);
-            Assert.That(em.GetComponentState(em.EventBus, manager, null, ack), Is.InstanceOf<IComponentDeltaState>());
+            var state = em.GetComponentState(em.EventBus, manager, null, ack);
+            Assert.That(state, Is.Not.Null);
+            Assert.That(state, Is.Not.InstanceOf<IComponentDeltaState>());
         });
         await RunTicksSync(server, client, 10);
         await Check(9, false);

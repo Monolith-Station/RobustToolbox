@@ -1,3 +1,4 @@
+using System.Collections.Generic; // Mono
 using System.Linq;
 using System.Numerics;
 using Moq;
@@ -152,6 +153,50 @@ internal sealed class GridMapTransition_Test
         Assert.That(childXform.Broadphase, Is.EqualTo(new BroadphaseData(state.Grid, true, true)));
         AssertQueuedProxyOnce(state);
     }
+
+    // Mono Start
+    [TestCase(BodyType.Static)]
+    [TestCase(BodyType.Dynamic)]
+    public void OverhangFollowsGridBetweenMaps(BodyType bodyType)
+    {
+        var state = SetupGridChild(bodyType: bodyType);
+        var lookup = state.EntManager.System<EntityLookupSystem>();
+        var fixtures = state.EntManager.System<FixtureSystem>();
+        var shape = new PolygonShape();
+        shape.SetAsBox(25f, 0.5f);
+        var overhang = new Fixture(shape, 1, 1, true);
+        fixtures.CreateFixture(state.Child, "overhang", overhang);
+        var query = new FixtureQueryArgs(new QueryFilter
+        {
+            LayerBits = 1,
+            MaskBits = 1,
+            Flags = QueryFlags.Dynamic | QueryFlags.Static,
+        });
+        var hits = new HashSet<FixtureProxy>();
+        var bounds = new Box2(19f, 0.25f, 20f, 0.75f);
+
+        bool Intersects(MapId map)
+        {
+            hits.Clear();
+            lookup.GetFixturesIntersecting(map, bounds, hits, query);
+            return hits.Any(hit => hit.Fixture == overhang);
+        }
+
+        Assert.That(Intersects(state.MapAId));
+        state.Xforms.DetachEntity(state.Grid, state.GridXform);
+        Assert.That(Intersects(state.MapAId), Is.False);
+        state.Xforms.SetCoordinates(state.Grid, state.GridXform, new EntityCoordinates(state.MapB, Vector2.Zero));
+        Assert.That(Intersects(state.MapAId), Is.False);
+        Assert.That(Intersects(state.MapBId));
+        state.Xforms.SetLocalRotation(state.Grid, Angle.FromDegrees(90));
+        Assert.That(Intersects(state.MapBId), Is.False);
+        bounds = new Box2(-0.75f, 19f, -0.25f, 20f);
+        Assert.That(Intersects(state.MapBId));
+        fixtures.DestroyFixture(state.Child, "overhang");
+        Assert.That(Intersects(state.MapBId), Is.False);
+        state.EntManager.DeleteEntity(state.Grid);
+    }
+    // Mono End
 
     [Test]
     public void ContactsAreRecreatedOnDestinationMap()

@@ -71,8 +71,6 @@ public sealed partial class MapGridComponent : Component
 
     // Mono Start
     internal GameTick LastCulledChunkDeletion;
-    internal GameTick LastCulledFixtureChange;
-    internal List<(GameTick Tick, string Id)> FixtureHistory = new();
     // Mono End
 
     /// <summary>

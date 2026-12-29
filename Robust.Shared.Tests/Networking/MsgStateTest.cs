@@ -52,15 +52,26 @@ internal sealed class MsgStateTest
     }
 
     [Test]
-    public void ConsecutiveLeaveIdsUseOneByteEach()
+    public void LeaveUsesStockFixedWidthFields()
     {
-        var message = new MsgStateLeavePvs { Tick = new(123456) };
-        for (var i = 40000; i < 40500; i++)
-            message.Entities.Add(new(i));
+        var message = new MsgStateLeavePvs
+        {
+            Tick = new(123456),
+            Entities = [new(40001), new(40000)],
+            ChunkEntities = [new(140000)]
+        };
         var peer = new NetPeer(new NetPeerConfiguration(nameof(MsgStateTest)));
         var buffer = peer.CreateMessage();
         message.WriteToBuffer(buffer, null!);
-        Assert.That(buffer.LengthBytes, Is.EqualTo(508));
+
+        // Read independently of our own decoder so a coordinated format change fails here.
+        Assert.That(buffer.ReadUInt32(), Is.EqualTo(123456u));
+        Assert.That(buffer.ReadInt32(), Is.EqualTo(2));
+        Assert.That(buffer.ReadInt32(), Is.EqualTo(40001));
+        Assert.That(buffer.ReadInt32(), Is.EqualTo(40000));
+        Assert.That(buffer.ReadInt32(), Is.EqualTo(1));
+        Assert.That(buffer.ReadInt32(), Is.EqualTo(140000));
+        Assert.That(buffer.PositionInBytes, Is.EqualTo(buffer.LengthBytes));
     }
 
     [Test]

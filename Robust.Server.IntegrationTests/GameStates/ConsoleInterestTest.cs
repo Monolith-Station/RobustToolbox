@@ -45,8 +45,8 @@ public sealed class ConsoleInterestTest : RobustIntegrationTest
             var initial = Full(viewer);
             Assert.That(initial.States, Is.Empty);
             ui.OpenUi(console, Key.A, viewer);
-            var delta = (UserInterfaceActorsDeltaState) em.GetComponentState(em.EventBus, component, viewer, ack)!;
-            Assert.That(delta.CreateNewFullState(initial).States.Keys, Is.EquivalentTo(new[] { Key.A }));
+            var opened = (UserInterfaceComponentState) em.GetComponentState(em.EventBus, component, viewer, ack)!;
+            Assert.That(opened.States.Keys, Is.EquivalentTo(new[] { Key.A }));
             Assert.That(initial.States, Is.Empty);
             Assert.That(Full(viewer).States.Keys, Is.EquivalentTo(new[] { Key.A }));
             Assert.That(Full(bystander).States, Is.Empty);
@@ -60,12 +60,10 @@ public sealed class ConsoleInterestTest : RobustIntegrationTest
             var delta = (UserInterfaceStatesDeltaState) em.GetComponentState(em.EventBus, component, viewer, ack)!;
             Assert.That(delta.States.Keys, Is.EquivalentTo(new[] { Key.A }));
             Assert.That(em.GetComponentState(em.EventBus, component, bystander, ack), Is.Null);
-            var previous = Full(viewer);
             ui.CloseUi(console, Key.A, viewer);
-            var close = (UserInterfaceActorsDeltaState) em.GetComponentState(em.EventBus, component, viewer, ack)!;
-            close.ApplyToFullState(previous);
-            Assert.That(previous.States, Is.Empty);
-            Assert.That(previous.Actors, Is.Empty);
+            var close = (UserInterfaceComponentState) em.GetComponentState(em.EventBus, component, viewer, ack)!;
+            Assert.That(close.States, Is.Empty);
+            Assert.That(close.Actors, Is.Empty);
         });
 
         UserInterfaceComponentState Full(ICommonSession? session) =>

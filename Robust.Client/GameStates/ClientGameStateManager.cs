@@ -58,7 +58,6 @@ namespace Robust.Client.GameStates
         private readonly List<NetEntity> _created = new();
         private readonly List<EntityUid> _reenteredPvs = new();
         private readonly List<NetEntity> _detached = new();
-        private readonly HashSet<EntityUid> _detachBatch = new();
         private readonly List<(NetEntity NetEntity, Entity<MetaDataComponent> Entity)> _detachEntities = new();
         private readonly List<(EntityState State, EntityUid Uid, MetaDataComponent Meta)> _resolvedEntityStates = new();
         private readonly Dictionary<NetEntity, GameTick> _detachedChunkEntities = new();
@@ -1284,8 +1283,14 @@ namespace Robust.Client.GameStates
             if (xform.Broadphase == BroadphaseData.Invalid)
                 xform.Broadphase = null;
 
-            if (!_toApply.TryGetValue(xform.ParentUid, out var parent) || !parent.EnteringPvs)
+            // Mono Start
+            if (xform.GridUid == data.Uid || xform.MapUid == data.Uid)
+                return;
+
+            if (xform.ParentUid == (xform.GridUid ?? xform.MapUid) ||
+                !_toApply.TryGetValue(xform.ParentUid, out var parent) || !parent.EnteringPvs)
                 _queuedBroadphaseUpdates.Add((data.Uid, xform));
+            // Mono End
         }
 
         private bool TryCreateNewEntity(EntityState state, GameTick toTick)
@@ -1609,17 +1614,15 @@ namespace Robust.Client.GameStates
             ContainerSystem containerSys,
             EntityLookupSystem lookupSys)
         {
-            _detachBatch.Clear();
+            // Mono Start
             _detachEntities.Clear();
 
             foreach (var netEntity in entities)
             {
-                if (!TryGetDetachEntity(netEntity, maxTick, out var ent))
-                    continue;
-
-                _detachBatch.Add(ent.Owner);
-                _detachEntities.Add((netEntity, ent));
+                if (TryGetDetachEntity(netEntity, maxTick, out var ent))
+                    _detachEntities.Add((netEntity, ent));
             }
+            // Mono End
 
             var broadphaseRoots = 0;
 
@@ -1664,11 +1667,25 @@ namespace Robust.Client.GameStates
                 // I.e., modifying the metadata flag & pausing the entity should probably happen outside of this block.
                 if (xform.ParentUid.IsValid())
                 {
-                    if (!HasDetachingParent(xform, xforms))
+                    // Mono Start
+                    if (xform.GridUid == uid)
+                    {
+                        var children = xform.ChildEnumerator;
+                        while (children.MoveNext(out var child))
+                        {
+                            if (!xforms.TryComp(child, out var childXform) || childXform.Broadphase is not { Valid: true })
+                                continue;
+
+                            lookupSys.RemoveFromEntityTree(child, childXform);
+                            broadphaseRoots++;
+                        }
+                    }
+                    else if (xform.Broadphase is { Valid: true })
                     {
                         lookupSys.RemoveFromEntityTree(uid, xform);
                         broadphaseRoots++;
                     }
+                    // Mono End
 
                     xform.Broadphase = BroadphaseData.Invalid;
                     metadata._flags |= MetaDataFlags.Detached;
@@ -1687,8 +1704,7 @@ namespace Robust.Client.GameStates
             }
 
             _prof.WriteValue("Broadphase roots", ProfData.Int32(broadphaseRoots));
-            _prof.WriteValue("Batch", ProfData.Int32(_detachBatch.Count));
-            _detachBatch.Clear();
+            _prof.WriteValue("Batch", ProfData.Int32(_detachEntities.Count)); // Mono
             _detachEntities.Clear();
         }
 
@@ -1718,21 +1734,6 @@ namespace Robust.Client.GameStates
 
             ent = (uid.Value, meta);
             return true;
-        }
-
-        private bool HasDetachingParent(TransformComponent xform, EntityQuery<TransformComponent> xforms)
-        {
-            var parent = xform.ParentUid;
-
-            while (parent.IsValid())
-            {
-                if (_detachBatch.Contains(parent))
-                    return true;
-
-                parent = xforms.GetComponent(parent).ParentUid;
-            }
-
-            return false;
         }
 
         private void DetachChunkEntities(List<NetEntity> entities, GameTick tick)

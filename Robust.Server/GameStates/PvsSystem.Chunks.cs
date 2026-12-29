@@ -113,6 +113,11 @@ internal sealed partial class PvsSystem
             {
                 var ev = new ExpandGridPvsEvent(session.Session, session.VisibleGrids, session.GridAttachments);
                 RaiseLocalEvent(ref ev);
+                if (_pvsOverride.RetainGridRoots)
+                {
+                    foreach (var grid in session.KnownGridRoots.Keys)
+                        session.VisibleGrids.Add(grid);
+                }
             }
             // Mono End
         }
@@ -412,6 +417,10 @@ internal sealed partial class PvsSystem
 
     private void OnGridRemoved(GridRemovalEvent ev)
     {
+        // Mono Start
+        foreach (var session in PlayerData.Values)
+            session.KnownGridRoots.Remove(ev.EntityUid);
+        // Mono End
         RemoveRoot(ev.EntityUid);
     }
 

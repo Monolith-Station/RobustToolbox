@@ -16,10 +16,26 @@ public sealed partial class PvsOverrideSystem : SharedPvsOverrideSystem
 {
     [Dependency] private IPlayerManager _player = default!;
     [Dependency] private IConsoleHost _console = default!;
+    [Dependency] private PvsSystem _pvs = default!; // Mono
 
     private readonly HashSet<EntityUid> _hasOverride = new();
 
-    public bool CullGrids { get; set; } // Mono
+    // Mono Start
+    public bool CullGrids { get; set; }
+    public bool RetainGridRoots { get; set; }
+
+    public bool CanSendGridChunks(ICommonSession session, EntityUid grid)
+    {
+        if (!CullGrids || !RetainGridRoots || !_pvs.CullingEnabled)
+            return true;
+
+        if (!_pvs.PlayerData.TryGetValue(session, out var data))
+            return false;
+
+        return data.DisableCulling ||
+               data.KnownGridRoots.TryGetValue(grid, out var firstSent) && data.LastClientAck >= firstSent;
+    }
+    // Mono End
 
     internal HashSet<EntityUid> GlobalOverride = new();
     internal HashSet<EntityUid> ForceSend = new();

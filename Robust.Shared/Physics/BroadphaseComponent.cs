@@ -1,5 +1,6 @@
 using Robust.Shared.GameObjects;
 using Robust.Shared.Physics.BroadPhase;
+using Robust.Shared.Maths; // Mono
 
 namespace Robust.Shared.Physics
 {
@@ -9,6 +10,23 @@ namespace Robust.Shared.Physics
     [RegisterComponent]
     public sealed partial class BroadphaseComponent : Component
     {
+        // Mono Start
+        internal B2DynamicTree<Entity<BroadphaseComponent>>? ParentTree;
+        internal DynamicTree.Proxy MapProxy = Physics.DynamicTree.Proxy.Free;
+
+        internal Box2? FixtureBounds
+        {
+            get
+            {
+                var bounds = StaticTree.Tree.RootBounds;
+                if (DynamicTree.Tree.RootBounds is { } dynamicBounds)
+                    return bounds?.Union(dynamicBounds) ?? dynamicBounds;
+
+                return bounds;
+            }
+        }
+        // Mono End
+
         /// <summary>
         /// Stores all non-static bodies.
         /// </summary>

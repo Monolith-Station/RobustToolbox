@@ -69,12 +69,13 @@ internal sealed partial class PvsSystem
         if (data.Session.Channel is not DummyChannel)
         {
             data.StateStream = data.GetStateBuffer();
+            // The stock client expects a serialized GameState even when all three lists are empty.
+            _serializer.SerializeDirect(data.StateStream, state);
             // Mono Start
-            data.EmptyState = null;
-            if (data.States.Count == 0 && data.Deletions.Count == 0 && data.PlayerStates.Count == 0)
-                data.EmptyState = state;
-            else
-                _serializer.SerializeDirect(data.StateStream, state);
+            // Keep the previous tick for the sparse delivery hint only.
+            data.EmptyState = data.States.Count == 0 && data.Deletions.Count == 0 && data.PlayerStates.Count == 0
+                ? state
+                : null;
 
             if (_profileSample >= 0)
                 ProfilePrepared(data, index);

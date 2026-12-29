@@ -542,12 +542,6 @@ public abstract partial class SharedMapSystem
             while (count < chunks.Count && chunks[count].tick < upToTick)
                 grid.LastCulledChunkDeletion = chunks[count++].tick;
             chunks.RemoveRange(0, count);
-
-            var fixtures = grid.FixtureHistory;
-            count = 0;
-            while (count < fixtures.Count && fixtures[count].Tick < upToTick)
-                grid.LastCulledFixtureChange = fixtures[count++].Tick;
-            fixtures.RemoveRange(0, count);
             // Mono End
         }
     }
@@ -718,10 +712,6 @@ public abstract partial class SharedMapSystem
                 foreach (var id in mapChunk.Fixtures)
                 {
                     mapChunk.Fixtures.Remove(id);
-                    // Mono Start
-                    if (_netManager.IsServer)
-                        grid.FixtureHistory.Add((_timing.CurTick, id));
-                    // Mono End
                     _fixtures.DestroyFixture(uid, id, false, manager: manager, body: body, xform: xform);
                 }
 

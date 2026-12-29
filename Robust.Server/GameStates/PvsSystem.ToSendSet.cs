@@ -90,6 +90,10 @@ internal sealed partial class PvsSystem
 
         data.LastSeen = _gameTiming.CurTick;
         session.ToSend!.Add(ent.Ptr);
+        // Mono Start
+        if (entered && _pvsOverride.RetainGridRoots && HasComp<MapGridComponent>(ent.Uid))
+            session.KnownGridRoots.TryAdd(ent.Uid, _gameTiming.CurTick);
+        // Mono End
 
         if (session.RequestedFull)
         {
@@ -162,6 +166,10 @@ internal sealed partial class PvsSystem
 
         data.LastSeen = _gameTiming.CurTick;
         session.ToSend!.Add(entity.Comp.PvsData);
+        // Mono Start
+        if (entered && _pvsOverride.RetainGridRoots && HasComp<MapGridComponent>(uid))
+            session.KnownGridRoots.TryAdd(uid, _gameTiming.CurTick);
+        // Mono End
 
         // TODO PVS PERFORMANCE
         // Investigate whether its better to defer actually creating the entity state & populating session.States here?

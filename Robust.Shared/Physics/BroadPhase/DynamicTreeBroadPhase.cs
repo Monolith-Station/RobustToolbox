@@ -79,6 +79,11 @@ public sealed class DynamicTreeBroadPhase : IBroadPhase
 
     public void QueryAabb<TState>(ref TState state, DynamicTree<FixtureProxy>.QueryCallbackDelegate<TState> callback, Box2 aabb, bool approx = false)
     {
+        // Mono Start
+        if (_tree.RootBounds is not { } bounds || !bounds.Intersects(aabb))
+            return;
+        // Mono End
+
         var tuple = (state, _tree, callback, aabb, approx, _extractAabb);
         _tree.Query(ref tuple, DelegateCache<TState>.AabbQueryState, aabb);
         state = tuple.state;

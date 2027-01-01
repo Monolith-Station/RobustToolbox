@@ -32,6 +32,41 @@ namespace Robust.Server.IntegrationTests.GameObjects
             Assert.That(ServerEntityManager.ClampSourceTick(GameTick.MaxValue, GameTick.MaxValue - 1, 100), Is.EqualTo(GameTick.MaxValue));
         }
 
+        [RedundantPredictiveEvent]
+        private sealed class TestPrediction : EntityEventArgs;
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task RedundantCommandDispatchesAtLeadLimit(bool predictive)
+        {
+            await using var pair = await StartConnectedPair();
+            var (client, server) = pair;
+            await RunTicksSync(server, client, 5);
+            var manager = (ServerEntityManager) server.EntMan;
+            var expected = GameTick.Zero;
+            var dispatched = new List<GameTick>();
+            await server.WaitPost(() =>
+            {
+                server.CfgMan.SetCVar(Robust.Shared.CVars.NetEntityMsgMaxTickLead, 3);
+                var now = server.Timing.CurTick;
+                expected = now + 3;
+                var batch = new MsgInputCmds { MsgChannel = server.PlayerMan.Sessions.Single().Channel };
+                EntityEventArgs payload = predictive ? new TestPrediction() : Input(now + 50, 1);
+                batch.Commands.Add(predictive
+                    ? new SequencedPredictiveEvent { Tick = now + 50, Sequence = 1, Event = payload }
+                    : payload);
+                manager.ReceivedSystemMessage += (_, msg) =>
+                {
+                    if (ReferenceEquals(msg, payload))
+                        dispatched.Add(server.Timing.CurTick);
+                };
+                manager.HandleInputCmds(batch);
+                manager.HandleInputCmds(batch);
+            });
+            await RunTicksSync(server, client, 6);
+            Assert.That(dispatched, Is.EqualTo(new[] { expected }));
+        }
+
         [Test]
         public async Task ClampAndRejectAtCapacity()
         {

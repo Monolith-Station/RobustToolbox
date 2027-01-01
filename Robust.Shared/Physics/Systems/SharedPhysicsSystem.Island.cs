@@ -594,7 +594,9 @@ public abstract partial class SharedPhysicsSystem
         }
 
         // Mono Start
-        if (!island.LoneIsland)
+        if (island.LoneIsland)
+            _loneBodies.Clear();
+        else
             _islandBodyPool.Return(island.Bodies);
         // Mono End
         _islandContactPool.Return(island.Contacts);

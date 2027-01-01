@@ -169,6 +169,10 @@ namespace Robust.Server.GameObjects
             _playerManager.PlayerStatusChanged += OnPlayerStatusChanged;
 
             _configurationManager.OnValueChanged(CVars.NetLogLateMsg, b => _logLateMsgs = b, true);
+            // Mono Start
+            _configurationManager.OnValueChanged(CVars.NetEntityMsgMaxTickLead, i => _maxTickLead = (uint) Math.Max(0, i), true);
+            _configurationManager.OnValueChanged(CVars.NetEntityMsgMaxQueuedPerClient, i => MaxPendingMessages = i, true);
+            // Mono End
         }
 
         /// <inheritdoc />
@@ -232,12 +236,12 @@ namespace Robust.Server.GameObjects
 
         // Mono Start
         internal int PendingMessageCount => _queue.Count;
-        internal const int MaxPendingMessages = 4096;
-        private const uint MaxTickLead = 150;
+        internal int MaxPendingMessages { get; private set; }
+        private uint _maxTickLead;
 
-        internal static bool IsAllowedTick(GameTick tick, GameTick current)
+        internal static GameTick ClampSourceTick(GameTick tick, GameTick current, uint lead)
         {
-            return tick.Value <= (ulong) current.Value + MaxTickLead;
+            return tick.Value > (ulong) current.Value + lead ? current + lead : tick;
         }
 
         private bool TryGetMessageState(INetChannel channel,
@@ -285,11 +289,7 @@ namespace Robust.Server.GameObjects
             if (!TryGetMessageState(channel, out _, out var state))
                 return;
 
-            if (!IsAllowedTick(message.SourceTick, _gameTiming.CurTick))
-            {
-                RejectMessages(channel, state, "net-invalid-input-tick");
-                return;
-            }
+            message.SourceTick = ClampSourceTick(message.SourceTick, _gameTiming.CurTick, _maxTickLead);
             // Mono End
 
             if (_logLateMsgs)
@@ -329,17 +329,11 @@ namespace Robust.Server.GameObjects
             var current = _gameTiming.CurTick;
             foreach (var command in message.Commands)
             {
-                var valid = command switch
-                {
-                    FullInputCmdMessage input => IsAllowedTick(input.Tick, current),
-                    SequencedPredictiveEvent ev => IsAllowedTick(ev.Tick, current),
-                    _ => false,
-                };
-                if (!valid)
-                {
-                    RejectMessages(channel, state, "net-invalid-input-tick");
-                    return;
-                }
+                if (command is FullInputCmdMessage or SequencedPredictiveEvent)
+                    continue;
+
+                RejectMessages(channel, state, "net-invalid-input-tick");
+                return;
             }
             // Mono End
 
@@ -369,6 +363,7 @@ namespace Robust.Server.GameObjects
                         return;
                 }
 
+                tick = ClampSourceTick(tick, current, _maxTickLead); // Mono
                 var result = state.QueueInput(previous, sequence, ref tick);
 
                 if (result == InputQueueResult.Stop)

@@ -138,6 +138,12 @@ public abstract partial class SharedPhysicsSystem
     private readonly ObjectPool<List<(Joint Original, Joint Joint)>> _islandJointPool =
         new DefaultObjectPool<List<(Joint Original, Joint Joint)>>(new ListPolicy<(Joint Original, Joint Joint)>(), MaxIslands);
 
+    // Mono Start
+    private List<Entity<PhysicsComponent, TransformComponent>> _loneBodies = new();
+    private ObjectPool<List<(Joint Joint, float Error)>> _brokenJointPool =
+        new DefaultObjectPool<List<(Joint Joint, float Error)>>(new ListPolicy<(Joint Joint, float Error)>(), MaxIslands);
+    // Mono End
+
     internal record struct IslandData(
         int Index,
         bool LoneIsland,
@@ -307,6 +313,7 @@ public abstract partial class SharedPhysicsSystem
     private void Solve(float frameTime, float dtRatio, float invDt, bool prediction)
     {
         _islands.Clear();
+        _loneBodies.Clear(); // Mono
         using (_prof.Group("Build Islands"))
         {
             BuildIslands(prediction);
@@ -337,11 +344,10 @@ public abstract partial class SharedPhysicsSystem
         var loneIsland = new IslandData(
             islandIndex++,
             true,
-            _islandBodyPool.Get(),
+            _loneBodies, // Mono
             _islandContactPool.Get(),
             _islandJointPool.Get(),
-            // TODO: pool these lists??
-            new List<(Joint Joint, float Error)>());
+            _brokenJointPool.Get()); // Mono
 
         // Build the relevant islands / graphs for all bodies.
         foreach (var ent in _awakeBodyList)
@@ -535,8 +541,7 @@ public abstract partial class SharedPhysicsSystem
             }
             else
             {
-                // TODO: pool the joint/error lists?
-                var data = new IslandData(islandIndex++, false, bodies, contacts, joints, new List<(Joint Joint, float Error)>())
+                var data = new IslandData(islandIndex++, false, bodies, contacts, joints, _brokenJointPool.Get()) // Mono
                 {
                     MapUid = mapUid.Value
                 };
@@ -588,7 +593,12 @@ public abstract partial class SharedPhysicsSystem
             body.IslandIndex.Remove(island.Index);
         }
 
-        _islandBodyPool.Return(island.Bodies);
+        // Mono Start
+        if (island.LoneIsland)
+            _loneBodies.Clear();
+        else
+            _islandBodyPool.Return(island.Bodies);
+        // Mono End
         _islandContactPool.Return(island.Contacts);
 
         foreach (var (original, joint) in island.Joints)
@@ -603,7 +613,7 @@ public abstract partial class SharedPhysicsSystem
         }
 
         _islandJointPool.Return(island.Joints);
-        island.BrokenJoints.Clear();
+        _brokenJointPool.Return(island.BrokenJoints); // Mono
     }
 
     protected virtual void Cleanup(float frameTime)

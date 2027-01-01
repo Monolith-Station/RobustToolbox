@@ -645,11 +645,7 @@ public abstract partial class SharedMapSystem
                 return true;
             }
 
-            var callbackState = state.State;
-            var result = state.Callback(data.Uid, data.Grid, ref callbackState);
-            state.State = callbackState;
-
-            return result;
+            return state.Callback(data.Uid, data.Grid, ref state.State); // Mono
         }, worldAABB);
 
         // By-ref things
@@ -696,7 +692,10 @@ public abstract partial class SharedMapSystem
         SharedMapSystem MapSystem,
         SharedTransformSystem TransformSystem,
         bool Approximate
-    ) where TShape : IPhysShape;
+    ) where TShape : IPhysShape
+    {
+        public TState State = State; // Mono
+    }
 }
 
 public delegate bool GridCallback(EntityUid gridUid, MapGridComponent gridComp);

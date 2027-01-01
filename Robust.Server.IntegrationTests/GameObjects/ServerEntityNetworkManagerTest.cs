@@ -24,18 +24,51 @@ namespace Robust.Server.IntegrationTests.GameObjects
         [Test]
         public void TickLimit()
         {
-            Assert.That(ServerEntityManager.IsAllowedTick(GameTick.Zero, new GameTick(200)), Is.True);
-            Assert.That(ServerEntityManager.IsAllowedTick(new GameTick(350), new GameTick(200)), Is.True);
-            Assert.That(ServerEntityManager.IsAllowedTick(new GameTick(351), new GameTick(200)), Is.False);
-            Assert.That(ServerEntityManager.IsAllowedTick(GameTick.MaxValue, GameTick.First), Is.False);
-            Assert.That(ServerEntityManager.IsAllowedTick(GameTick.MaxValue, GameTick.MaxValue - 1), Is.True);
+            var now = new GameTick(200);
+            Assert.That(ServerEntityManager.ClampSourceTick(GameTick.Zero, now, 100), Is.EqualTo(GameTick.Zero));
+            Assert.That(ServerEntityManager.ClampSourceTick(now + 100, now, 100), Is.EqualTo(now + 100));
+            Assert.That(ServerEntityManager.ClampSourceTick(now + 101, now, 100), Is.EqualTo(now + 100));
+            Assert.That(ServerEntityManager.ClampSourceTick(GameTick.MaxValue, now, 0), Is.EqualTo(now));
+            Assert.That(ServerEntityManager.ClampSourceTick(GameTick.MaxValue, GameTick.MaxValue - 1, 100), Is.EqualTo(GameTick.MaxValue));
         }
 
-        [TestCase("entity")]
-        [TestCase("input")]
-        [TestCase("predictive")]
-        [TestCase("capacity")]
-        public async Task RejectAndClear(string kind)
+        [RedundantPredictiveEvent]
+        private sealed class TestPrediction : EntityEventArgs;
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task RedundantCommandDispatchesAtLeadLimit(bool predictive)
+        {
+            await using var pair = await StartConnectedPair();
+            var (client, server) = pair;
+            await RunTicksSync(server, client, 5);
+            var manager = (ServerEntityManager) server.EntMan;
+            var expected = GameTick.Zero;
+            var dispatched = new List<GameTick>();
+            await server.WaitPost(() =>
+            {
+                server.CfgMan.SetCVar(Robust.Shared.CVars.NetEntityMsgMaxTickLead, 3);
+                var now = server.Timing.CurTick;
+                expected = now + 3;
+                var batch = new MsgInputCmds { MsgChannel = server.PlayerMan.Sessions.Single().Channel };
+                EntityEventArgs payload = predictive ? new TestPrediction() : Input(now + 50, 1);
+                batch.Commands.Add(predictive
+                    ? new SequencedPredictiveEvent { Tick = now + 50, Sequence = 1, Event = payload }
+                    : payload);
+                manager.ReceivedSystemMessage += (_, msg) =>
+                {
+                    if (ReferenceEquals(msg, payload))
+                        dispatched.Add(server.Timing.CurTick);
+                };
+                manager.HandleInputCmds(batch);
+                manager.HandleInputCmds(batch);
+            });
+            await RunTicksSync(server, client, 6);
+            Assert.That(dispatched, Is.EqualTo(new[] { expected }));
+        }
+
+        [Test]
+        public async Task ClampAndRejectAtCapacity()
         {
             await using var pair = await StartConnectedPair();
             var (client, server) = pair;
@@ -54,25 +87,12 @@ namespace Robust.Server.IntegrationTests.GameObjects
                 var entity = new MsgEntity { MsgChannel = channel, SourceTick = tick };
                 manager.HandleEntityNetworkMessage(entity);
                 Assert.That(manager.PendingMessageCount, Is.EqualTo(2));
-                switch (kind)
-                {
-                    case "entity":
-                        manager.HandleEntityNetworkMessage(new MsgEntity { MsgChannel = channel, SourceTick = tick + 1 });
-                        break;
-                    case "capacity":
-                        for (var i = 2; i < ServerEntityManager.MaxPendingMessages; i++)
-                            manager.HandleEntityNetworkMessage(entity);
-                        manager.HandleInputCmds(batch);
-                        Assert.That(manager.PendingMessageCount, Is.EqualTo(ServerEntityManager.MaxPendingMessages));
-                        manager.HandleEntityNetworkMessage(entity);
-                        break;
-                    default:
-                        batch.Commands.Add(Input(tick, 2));
-                        batch.Commands.Add(kind == "input" ? Input(tick + 1, 3) :
-                            new SequencedPredictiveEvent { Tick = tick + 1, Sequence = 3 });
-                        manager.HandleInputCmds(batch);
-                        break;
-                }
+                Assert.That(entity.SourceTick, Is.EqualTo(server.Timing.CurTick + 100));
+                for (var i = 2; i < manager.MaxPendingMessages; i++)
+                    manager.HandleEntityNetworkMessage(entity);
+                manager.HandleInputCmds(batch);
+                Assert.That(manager.PendingMessageCount, Is.EqualTo(manager.MaxPendingMessages));
+                manager.HandleEntityNetworkMessage(entity);
 
                 manager.HandleEntityNetworkMessage(entity);
                 Assert.That(manager.PendingMessageCount, Is.Zero);
@@ -99,7 +119,8 @@ namespace Robust.Server.IntegrationTests.GameObjects
                 manager.HandleEntityNetworkMessage(new MsgEntity { MsgChannel = rejected, SourceTick = tick + 100 });
                 manager.HandleInputCmds(new MsgInputCmds { MsgChannel = kept.Channel, Commands = { Input(tick + 2, 1) } });
                 Assert.That(manager.PendingMessageCount, Is.EqualTo(2));
-                manager.HandleEntityNetworkMessage(new MsgEntity { MsgChannel = rejected, SourceTick = tick + 151 });
+                for (var i = 0; i < manager.MaxPendingMessages; i++)
+                    manager.HandleEntityNetworkMessage(new MsgEntity { MsgChannel = rejected, SourceTick = tick + 151 });
                 Assert.That(manager.PendingMessageCount, Is.EqualTo(1));
             });
             await RunTicksSync(server, first, 5);
